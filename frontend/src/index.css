@@ -1,0 +1,37 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* 定稿采用单一亮色纸面；工具、动作、通过与打回分别使用自己的语义色。 */
+:root {
+  color-scheme: only light;
+  --background:#FFFFFF; --foreground:#111827; --card:var(--background); --popover:var(--background);
+  --secondary:#FAFAFA; --muted:#F6F7F9; --muted-foreground:#6B7280; --border:#E5E7EB;
+  --tool-bg:#EEF4FB; --tool-border:#D6E4F5; --tool-text:#345D8A;
+  --agent-bg:#F3F4F8; --agent-border:#E2E5EE; --agent-text:#4B5563;
+  --pass-bg:#EEF6F2; --pass-border:#D2E7DC; --pass-text:#2E6A51;
+  --alert-bg:#FDF2F2; --alert-border:#F6D2D2; --alert-text:#B91C1C;
+  --primary:var(--foreground); --primary-foreground:var(--background); --destructive:var(--alert-text); --success:var(--pass-text); --radius:.5rem;
+}
+@theme inline {
+  --color-background:var(--background); --color-foreground:var(--foreground);
+  --color-card:var(--card); --color-card-foreground:var(--foreground);
+  --color-popover:var(--popover); --color-popover-foreground:var(--foreground);
+  --color-primary:var(--primary); --color-primary-foreground:var(--primary-foreground);
+  --color-secondary:var(--secondary); --color-secondary-foreground:var(--foreground);
+  --color-muted:var(--muted); --color-muted-foreground:var(--muted-foreground);
+  --color-accent:var(--agent-bg); --color-accent-foreground:var(--foreground);
+  --color-border:var(--border); --color-input:var(--border); --color-ring:var(--tool-text);
+  --color-success:var(--success); --color-success-foreground:var(--background);
+  --color-destructive:var(--destructive); --color-destructive-foreground:var(--background);
+  --color-code-surface:var(--muted); --color-code-foreground:var(--foreground);
+  --radius-sm:calc(var(--radius) - 4px); --radius-md:calc(var(--radius) - 2px); --radius-lg:var(--radius); --radius-xl:calc(var(--radius) + 4px);
+  --font-sans:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+@layer base {
+  * {border-color:var(--border)}
+  body {background:var(--background);color:var(--foreground);font-family:var(--font-sans);-webkit-font-smoothing:antialiased}
+  :focus-visible {outline:2px solid var(--tool-text);outline-offset:2px}
+  button:not(:disabled),[role=button]:not([aria-disabled=true]) {cursor:pointer}
+  ::selection {background:var(--tool-border);color:var(--foreground)}
+}
+@media (prefers-reduced-motion:reduce) {*,*::before,*::after {animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}

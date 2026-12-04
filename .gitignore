@@ -1,0 +1,35 @@
+# Local AI workspace (not tracked by git)
+ai-workspace/
+
+# IDE agent scratch/output directory (driver scripts, exports, recordings)
+.mrdayone/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+backend/outputs/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.log
+
+# Rust / Tauri (if packaged later)
+src-tauri/target/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,38 @@
+.command-island { position: absolute; left: 50%; bottom: max(1.25rem, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10; width: min(720px, calc(100% - 32px)); padding: 8px; background: rgb(255 255 255 / 92%); backdrop-filter: blur(14px); border: 1px solid var(--border); box-shadow: 0 5px 24px rgb(17 24 39 / 8%), 0 1px 4px rgb(17 24 39 / 4%); border-radius: 28px; }
+.command-mode-switch { position: absolute; bottom: calc(100% + 5px); left: 13px; display: flex; align-items: center; gap: 4px; background: var(--background); color: var(--muted-foreground); border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; font-size: 11px; }
+.command-row { display: flex; align-items: center; gap: 8px; padding: 0 1px 0 12px; }
+.command-pen { flex: none; color: var(--agent-text); }
+.command-row textarea { flex: 1; min-width: 0; align-self: center; border: 0; padding: 7px 2px; outline: none; resize: none; font: inherit; font-size: 14px; line-height: 22px; background: transparent; }
+.command-island[data-expanded='true'] .command-row textarea { field-sizing: content; max-height: 90px; }
+.command-row textarea::placeholder { color: var(--muted-foreground); }
+.command-island:has(textarea:focus-visible) { border-color: var(--agent-text); }
+.command-toggle, .command-submit { display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; }
+.command-toggle { max-width: 42%; gap: 6px; min-height: 34px; padding: 0 10px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; white-space: nowrap; }
+.command-toggle span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.command-toggle svg { flex: none; transition: transform 180ms ease; }
+.command-island[data-expanded='true'] .command-toggle svg { transform: rotate(180deg); }
+.command-submit { width: 38px; height: 38px; flex: none; color: var(--primary-foreground); background: var(--primary); }
+.command-submit:hover { opacity: .88; }
+.command-island button:focus-visible, .command-island select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.command-island button:disabled { opacity: .5; }
+.command-panel { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows 180ms cubic-bezier(.2,.8,.2,1), opacity 120ms ease, visibility 0s linear 180ms; }
+.command-island[data-expanded='true'] .command-panel { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition-duration: 240ms, 180ms, 0s; }
+.command-panel-clip { min-height: 0; overflow: hidden; }
+.command-panel-inside { max-height: 47dvh; overflow: auto; padding: 13px 13px 17px; border-bottom: 1px solid var(--border); margin-bottom: 7px; }
+.command-panel-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 5px; font-size: 14px; }
+.command-panel-head small { display: flex; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: 10px; }
+.command-samples { display: flex; flex-wrap: wrap; gap: 5px; margin: 12px 0 14px; }
+.command-samples button { height: 26px; padding: 0 9px; font-size: 11px; font-weight: 400; color: var(--agent-text); }
+.command-samples button:hover, .command-mode-switch:hover { background: var(--agent-bg); }
+.command-fields { display: grid; grid-template-columns: 1.5fr 1.2fr .8fr; gap: 10px; }
+.command-fields label { display: grid; gap: 4px; min-width: 0; font-size: 11px; color: var(--muted-foreground); }
+.command-fields select { height: 34px; width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 0 4px; color: var(--foreground); background: var(--background); font-size: 12px; }
+.command-instruction, .command-error { margin-top: 9px; font-size: 13px; line-height: 1.65; color: var(--muted-foreground); }
+.command-error { color: var(--alert-text); }
+@media (max-width: 680px) {
+  .command-island { width: calc(100% - 16px); }
+  .command-toggle span { display: none; }
+  .command-fields { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .command-fields label:first-child { grid-column: span 2; }
+}
+@media (prefers-reduced-motion: reduce) { .command-island .command-panel, .command-island .command-toggle svg { transition: none; } }

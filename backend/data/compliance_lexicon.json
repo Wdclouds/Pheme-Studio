@@ -1,0 +1,218 @@
+{
+  "version": "1.0.0",
+  "updated": "2026-12-01",
+  "source_note": "本条词库为公开规范与行业通行的融媒体审校要点整理样本（依据《广告法》第九条、《互联网广告管理办法》、新华社新闻信息报道中的禁用词与慎用词、广电总局关于节目用语的规定，以及主流媒体公开的三审三校要点），仅用于教学与辅助提示，不构成法律意见。",
+  "entries": [
+    {
+      "id": "limit-001",
+      "category": "极限词/绝对化用语",
+      "severity": "high",
+      "term": "绝对领先",
+      "match": "term",
+      "reason": "《广告法》第九条禁止使用「国家级」「最高级」「最佳」等绝对化用语，新闻稿中同类表述也会被认定为夸大。",
+      "suggestion": "改为可核查的相对表述，如「据第三方机构测算，处于国内前列」。"
+    },
+    {
+      "id": "limit-002",
+      "category": "极限词/绝对化用语",
+      "severity": "high",
+      "term": "全国第一",
+      "match": "term",
+      "reason": "排名类断言须有权威统计口径与时间节点，否则属无依据的绝对化表述。",
+      "suggestion": "补充统计机构、口径与年份，或改为「位居前列」。"
+    },
+    {
+      "id": "limit-003",
+      "category": "极限词/绝对化用语",
+      "severity": "high",
+      "term": "全球首创",
+      "match": "term",
+      "reason": "「首创」「首个」属事实性断言，需专利、检索报告或权威认定支撑。",
+      "suggestion": "改为「据企业介绍为国内较早推出」，并注明信息来源。"
+    },
+    {
+      "id": "limit-004",
+      "category": "极限词/绝对化用语",
+      "severity": "high",
+      "term": "史无前例",
+      "match": "term",
+      "reason": "夸张修辞在新闻语境中会削弱客观性，且无法证伪。",
+      "suggestion": "改为「规模较大的一次」，并用具体数据说明。"
+    },
+    {
+      "id": "limit-005",
+      "category": "极限词/绝对化用语",
+      "severity": "high",
+      "term": "唯一",
+      "match": "term",
+      "reason": "「唯一」是排他性断言，需可公开验证的完整比对。",
+      "suggestion": "改为「目前公开信息中较少见」。"
+    },
+    {
+      "id": "limit-006",
+      "category": "极限词/绝对化用语",
+      "severity": "high",
+      "term": "顶级",
+      "match": "term",
+      "reason": "「顶级」「顶尖」缺乏可比标准，属广告法明示的绝对化用语风险区。",
+      "suggestion": "改为「技术水平较高」并给出具体指标。"
+    },
+    {
+      "id": "limit-007",
+      "category": "极限词/绝对化用语",
+      "severity": "high",
+      "term": "100%",
+      "match": "term",
+      "reason": "百分百类承诺无法覆盖全部场景，属虚假宣传高发表述。",
+      "suggestion": "给出实际测试覆盖率与样本量，如「在 120 次测试中全部通过」。"
+    },
+    {
+      "id": "limit-008",
+      "category": "极限词/绝对化用语",
+      "severity": "medium",
+      "term": "完美",
+      "match": "term",
+      "reason": "主观评价词，与新闻客观性原则冲突。",
+      "suggestion": "改为具体效果描述，如「误差控制在 3% 以内」。"
+    },
+    {
+      "id": "limit-009",
+      "category": "极限词/绝对化用语",
+      "severity": "high",
+      "term": "独家",
+      "match": "term",
+      "reason": "「独家」涉及采访权与转载权，未经核实易引发版权与同业纠纷。",
+      "suggestion": "确认首发资质后再用，或改为「本报率先报道」。"
+    },
+    {
+      "id": "limit-010",
+      "category": "极限词/绝对化用语",
+      "severity": "medium",
+      "term": "王牌",
+      "match": "term",
+      "reason": "宣传性用语，用于新闻正文会模糊报道与广告的边界。",
+      "suggestion": "改为「主力产品」等中性表述。"
+    },
+    {
+      "id": "norm-001",
+      "category": "规范表述",
+      "severity": "medium",
+      "term": "建国以来",
+      "match": "term",
+      "reason": "新闻规范表述应为「新中国成立以来」，避免歧义。",
+      "suggestion": "改为「新中国成立以来」。"
+    },
+    {
+      "id": "norm-002",
+      "category": "规范表述",
+      "severity": "medium",
+      "term": "截止目前",
+      "match": "term",
+      "reason": "「截止」表示停止，「截至」才表示到某时间为止，属高频错用。",
+      "suggestion": "改为「截至目前」。"
+    },
+    {
+      "id": "norm-003",
+      "category": "规范表述",
+      "severity": "high",
+      "term": "台湾总统",
+      "match": "term",
+      "reason": "涉台表述违反一个中国原则，属重大导向性差错。",
+      "suggestion": "改为「台湾地区领导人」，并核对涉台规范用语。"
+    },
+    {
+      "id": "norm-004",
+      "category": "规范表述",
+      "severity": "high",
+      "term": "罪犯",
+      "match": "term",
+      "reason": "未经法院生效判决不得称「罪犯」，侦查阶段应称「犯罪嫌疑人」。",
+      "suggestion": "改为「犯罪嫌疑人」；已判决的注明法院与判决时间。"
+    },
+    {
+      "id": "norm-005",
+      "category": "规范表述",
+      "severity": "medium",
+      "term": "一带一路战略",
+      "match": "term",
+      "reason": "规范表述为「一带一路」倡议，不用「战略」。",
+      "suggestion": "改为「共建『一带一路』倡议」。"
+    },
+    {
+      "id": "norm-006",
+      "category": "规范表述",
+      "severity": "medium",
+      "term": "零容忍",
+      "match": "term",
+      "reason": "治理类表态需与主管单位口径一致，稿件中不宜自行加码。",
+      "suggestion": "引用主管部门原话并注明出处。"
+    },
+    {
+      "id": "norm-007",
+      "category": "规范表述",
+      "severity": "low",
+      "term": "人民群众",
+      "match": "term",
+      "reason": "新闻稿中泛指人群宜用「公众」「居民」等具体表述，避免空泛。",
+      "suggestion": "改为「当地居民」或给出具体群体。"
+    },
+    {
+      "id": "risk-001",
+      "category": "导向与法律风险",
+      "severity": "high",
+      "term": "包治百病",
+      "match": "term",
+      "reason": "医疗健康类内容禁止作疗效承诺，涉嫌违反《广告法》与《医疗广告管理办法》。",
+      "suggestion": "删除疗效表述，改为「在临床试验中用于……」并注明适应症。"
+    },
+    {
+      "id": "risk-002",
+      "category": "导向与法律风险",
+      "severity": "high",
+      "term": "稳赚不赔",
+      "match": "term",
+      "reason": "金融类内容作收益承诺，违反投资者适当性要求与广告法。",
+      "suggestion": "改为「历史业绩不代表未来收益」，并补充风险提示。"
+    },
+    {
+      "id": "risk-003",
+      "category": "导向与法律风险",
+      "severity": "medium",
+      "term": "据悉",
+      "match": "term",
+      "reason": "「据悉」「据了解」属匿名模糊信源，重大事实不能仅靠此类表述支撑。",
+      "suggestion": "补充可核查的信源名称，如「据某某局 12 月 1 日通报」。"
+    },
+    {
+      "id": "risk-004",
+      "category": "导向与法律风险",
+      "severity": "medium",
+      "term": "业内人士称",
+      "match": "term",
+      "reason": "匿名业内人士无法追溯，涉及数据或判断时须给出机构与职务。",
+      "suggestion": "改为「某券商交通运输行业分析师表示」，或删除该判断。"
+    },
+    {
+      "id": "risk-005",
+      "category": "导向与法律风险",
+      "severity": "high",
+      "term": "适航认证已全部通过",
+      "match": "term",
+      "reason": "涉及航空器审定的表述须以民航主管部门公告为准，不得替监管机构下结论。",
+      "suggestion": "改为「据中国民航局公告，该机型已取得型号合格证」，并附公告日期。"
+    },
+    {
+      "id": "risk-006",
+      "category": "导向与法律风险",
+      "severity": "medium",
+      "term": "彻底解决",
+      "match": "term",
+      "reason": "技术与社会治理类问题极少被「彻底解决」，绝对化结论易被证伪。",
+      "suggestion": "改为「在试点区域内显著缓解」，并给出量化指标。"
+    }
+  ],
+  "source_missing": {
+    "signal_words": ["据", "根据", "来源", "通报", "公告", "白皮书", "报告", "数据显示", "统计"],
+    "note": "含百分比、金额或明确数量级断言的句子，若整段找不到信源指示词，则提示补充出处。"
+  }
+}

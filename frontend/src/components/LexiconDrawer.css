@@ -1,0 +1,21 @@
+/* 仅覆盖词库的阅读层级，沿用编辑台共享的合规语义色。 */
+.lexicon-sheet { height: 100dvh; }
+.lexicon-rule { padding-block: 1.15rem; overflow-wrap: anywhere; }
+.lexicon-risk { color: var(--agent-text); background: var(--agent-bg); border-color: var(--agent-border); }
+.lexicon-risk[data-risk="high"], .lexicon-error { color: var(--alert-text); background: var(--alert-bg); border-color: var(--alert-border); }
+.lexicon-terms { margin: .55rem 0; font-size: .95rem; line-height: 1.55; color: var(--foreground); }
+.lexicon-detail { display: grid; grid-template-columns: auto minmax(0,1fr); gap: .2rem .65rem; font-size: .8rem; line-height: 1.65; color: var(--agent-text); }
+.lexicon-detail dt { color: var(--muted-foreground); }
+.lexicon-error { border-width: 1px; border-radius: .4rem; padding: .6rem .75rem; margin-bottom: .75rem; font-size: .8125rem; overflow-wrap: anywhere; }
+.lexicon-form { display: grid; gap: .85rem; min-width: 0; }
+.lexicon-form label { display: grid; gap: .4rem; font-size: .8125rem; font-weight: 550; min-width: 0; }
+.lexicon-form input, .lexicon-form textarea, .lexicon-form select { font-weight: 400; }
+.lexicon-form select { height: 2.25rem; padding-inline: .65rem; border: 1px solid var(--border); border-radius: .375rem; background: var(--background); }
+.lexicon-form p { font-size: .75rem; color: var(--muted-foreground); margin-top: -.5rem; }
+.lexicon-eyebrow { display: flex; align-items: center; gap: .55rem; color: var(--tool-text); font-size: .65rem; font-weight: 650; letter-spacing: .13em; }
+.lexicon-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 1.25rem 0; padding: .8rem 0; border: 1px solid var(--border); border-radius: .5rem; background: var(--secondary); }
+.lexicon-stats > div { padding-inline: 1rem; }
+.lexicon-stats > div + div { border-left: 1px solid var(--border); }
+.lexicon-stats dt { color: var(--muted-foreground); font-size: .75rem; }
+.lexicon-stats dd { margin-top: .15rem; font-size: 1.45rem; font-variant-numeric: tabular-nums; line-height: 1.3; }
+@media (max-width: 380px) { .lexicon-stats > div { padding-inline: .65rem; } }
