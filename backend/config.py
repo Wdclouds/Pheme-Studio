@@ -97,6 +97,10 @@ class Settings:
     export_dir: Path = field(
         default_factory=lambda: _resolve_dir(_env_str("PHEME_EXPORT_DIR", "outputs/exports"), "outputs/exports")
     )
+    # 上传文档解析后的纯文本（{doc_id}.json），与产物一样纳入定期清理
+    uploads_dir: Path = field(
+        default_factory=lambda: _resolve_dir(_env_str("PHEME_UPLOADS_DIR", "outputs/uploads"), "outputs/uploads")
+    )
 
     # CORS：内置来源 + 环境变量追加
     cors_origins: list[str] = field(
@@ -116,6 +120,7 @@ class Settings:
         """启动时创建产物目录；已存在则无副作用。"""
         self.assets_dir.mkdir(parents=True, exist_ok=True)
         self.export_dir.mkdir(parents=True, exist_ok=True)
+        self.uploads_dir.mkdir(parents=True, exist_ok=True)
 
 
 def _build_cors_origins(raw: str) -> list[str]:

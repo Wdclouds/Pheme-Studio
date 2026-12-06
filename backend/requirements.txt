@@ -11,3 +11,8 @@ markdown-it-py>=4.0,<5.0
 # Phase 3 真实工具链
 edge-tts>=7.0,<8.0   # 中文新闻播音合成（未装则降级为静音 WAV）
 ddgs>=9.0,<10.0      # DuckDuckGo 联网检索（未装或多网时降级为本地脱敏语料）
+
+# Phase 7 选题会：文档上传解析
+python-multipart>=0.0.20,<1.0  # FastAPI 的 multipart/form-data 解析
+pypdf>=5.0,<8.0               # PDF 文字层抽取（扫描件无文字层时如实报错）
+python-docx>=1.1,<2.0         # Word 段落与表格单元格抽取

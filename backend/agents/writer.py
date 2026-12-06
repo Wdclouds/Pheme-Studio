@@ -153,6 +153,62 @@ def _draft_from_dict(data: dict, round_no: int) -> Draft:
     )
 
 
+def _scenario_brief(ctx: AgentContext) -> str:
+    """把场景要求与选题会共识拼成一段写作约束。
+
+    国际时事单独要求三段式：时间线、立场对照、中国视角。这三段缺任何一段，
+    读者都无法判断「这事跟我国有什么关系」，而这是融媒体涉外报道的基本要求。
+    """
+    blocks: list[str] = []
+    if ctx.request.scenario == "international":
+        blocks.append(
+            "【国际时事写作要求】本文正文必须包含三个可辨认的部分：\n"
+            "1. 事实时间线：按时间顺序说清发生了什么，每条事实注明信源；\n"
+            "2. 各方立场对照：至少两方的官方表态或公开报道，并标明是谁说的、在哪说的；\n"
+            "3. 中国视角与产业影响：这件事对中国相关产业、行业或公众意味着什么。\n"
+            "不得情绪化站队；引用未经证实的外媒单方消息时必须写「据某媒体报道」。"
+        )
+    elif ctx.request.scenario == "viral":
+        blocks.append(
+            "【传播向写作要求】开头必须是一个读者能代入的具体场景或人，"
+            "不要用宏观背景起手；每一节都要落到「这对普通人意味着什么」。"
+        )
+    else:
+        blocks.append(
+            "【深挖向写作要求】切入角度要具体到可验证的细节，"
+            "用数据和制度约束推进论证，避免大而全的综述与口号式总结。"
+        )
+
+    if ctx.request.brief_context:
+        blocks.append(f"【选题会共识（必须遵守）】\n{ctx.request.brief_context}")
+    if ctx.attachment_text:
+        blocks.append(
+            "【参考文档（第一手素材，文中的具体数据与结论要能回溯到它）】\n"
+            f"{ctx.attachment_text}"
+        )
+    return "\n\n".join(blocks)
+
+
+def _opening_note(ctx: AgentContext, plan: Plan) -> str:
+    """主笔开工前说的一句话：把本次依据（场景、共识、文档）先说清楚。
+
+    这段话会出现在 3 泳道追踪条的「模型」泳道里，人工复核时能一眼看出
+    「这稿是照着什么写的」，而不是一段与素材无关的自述。
+    """
+    parts = [f"按大纲起稿：{plan.angle}。"]
+    if ctx.request.scenario == "international":
+        parts.append("按事实时间线—立场对照—中国视角三段推进。")
+    elif ctx.request.scenario == "viral":
+        parts.append("先立一个读者能代入的场景，再谈这件事跟他有什么关系。")
+    else:
+        parts.append("先立具体细节，再拆约束，最后给判断。")
+    if ctx.request.brief_context:
+        parts.append("遵循选题会共识。")
+    if ctx.attachment_names:
+        parts.append(f"数据以 {len(ctx.attachment_names)} 份参考文档为准。")
+    return "".join(parts)
+
+
 async def _write_with_llm(
     ctx: AgentContext,
     plan: Plan,
@@ -166,12 +222,15 @@ async def _write_with_llm(
         system = _WRITER_SYSTEM.format(platform_hint=_platform_hint(ctx.request.platform))
         user = (
             f"选题：{ctx.request.topic}\n平台：{ctx.request.platform}\n调性：{ctx.request.tone}\n\n"
-            f"策划简报：\n{plan.to_brief()}\n\n请据此写初稿。"
+            f"策划简报：\n{plan.to_brief()}\n\n"
+            f"{_scenario_brief(ctx)}\n\n请据此写初稿。"
         )
         temperature = 0.75
     else:
         system = _REWRITE_SYSTEM
         user = _revision_prompt(ctx, plan, revision, editor_feedback)
+        # 定向重写也要带着场景与文档，否则改着改着就把国际时事的三段式结构改没了
+        user += f"\n\n{_scenario_brief(ctx)}"
         temperature = 0.3
 
     try:
@@ -229,7 +288,7 @@ async def run_writer(
             ctx,
             "writer",
             round_no,
-            f"按大纲起稿：{plan.angle}。先立具体场景，再拆约束，最后给判断。",
+            _opening_note(ctx, plan),
             kind="thinking",
         )
 

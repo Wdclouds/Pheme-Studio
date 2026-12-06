@@ -39,12 +39,25 @@ export function useStudioHistory(snapshot: StreamState, options: RunOptions, app
   const lastDraft = snapshot.drafts.at(-1);
   useEffect(() => {
     if (!snapshot.sessionId || (!lastDraft && (!snapshot.done || snapshot.done.status === 'failed'))) return;
-    const {topic,platform,tone} = snapshot.sessionStart ?? options;
+    const session = snapshot.sessionStart;
+    // 会话开始负载只带 scenario 与附件名；briefContext 与 attachmentIds 只在
+    // 用户的 options 里有（历史记录另存），所以两边分开取值。
+    const {topic,platform,tone} = session ?? options;
+    const scenario = session?.scenario ?? options.scenario;
+    const attachmentNames = session?.attachment_names ?? options.attachmentNames;
     // 历史只用 topic/platform/tone 等会话信息，模型配置不进入另一份本地存储。
+    // 会话负载本身要留着：策划阶段详情靠它显示「这场是国际时事、挂了两份文档」。
+    // 所以只把 settings 清空（那里才有 base_url / model / key 摘要），其余原样落盘。
+    const safeStart = session
+      ? {...session, settings: {...session.settings, llm_api_key: '', llm_base_url: '', llm_model: '', image_api_key: '', image_api_url: '', image_api_model: ''}}
+      : null;
     latest.current = {id:snapshot.sessionId,title:topic,createdAt:Date.now(),rounds:lastDraft?.round ?? 0,
       finalScore:snapshot.done?.final_score ?? snapshot.audits.at(-1)?.score ?? null,
-      options:{topic,platform,tone,maxReviewRounds:options.maxReviewRounds},approved,
-      snapshot:{...snapshot,sessionStart:null,running:false,needsLlmKey:false}};
+      options:{topic,platform,tone,maxReviewRounds:options.maxReviewRounds,scenario,
+        briefContext:options.briefContext,
+        attachmentIds:options.attachmentIds,
+        attachmentNames},approved,
+      snapshot:{...snapshot,sessionStart:safeStart,running:false,needsLlmKey:false}};
   }, [snapshot,lastDraft,options.maxReviewRounds,approved]);
   useEffect(() => {flush()}, [snapshot.drafts,snapshot.audits,snapshot.assets,snapshot.done,snapshot.running,approved,flush]);
   useEffect(() => {

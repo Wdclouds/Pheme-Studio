@@ -42,6 +42,9 @@ export interface StudioEvent {
 // 各事件 payload
 // ---------------------------------------------------------------------------
 
+/** 联网信息源：与文本模型解耦，可单独指定引擎、Key 与优先域名。 */
+export type SearchProvider = "auto" | "deepseek" | "bocha" | "tavily" | "ddgs";
+
 /** 生图范围：只出封面，还是每个分镜都出图（成本更高）。 */
 export type ImageScope = "cover_only" | "all_scenes";
 
@@ -51,6 +54,9 @@ export interface LLMSettingsPayload {
   llm_api_key: string;
   enable_web_search: boolean;
   enable_tts: boolean;
+  search_provider: SearchProvider;
+  search_api_key: string;
+  search_domains: string;
   image_api_url: string;
   image_scope: ImageScope;
 }
@@ -63,6 +69,10 @@ export interface SessionStartPayload {
   max_review_rounds: number;
   settings: LLMSettingsPayload;
   version: string;
+  /** 采编场景与参考文档名：3 泳道追踪条与历史记录靠这两项还原「这场是怎么定下来的」 */
+  scenario?: ScenarioKind;
+  scenario_label?: string;
+  attachment_names?: string[];
 }
 
 export interface AgentStatusPayload {
@@ -249,10 +259,17 @@ export interface StudioSettings {
   llm_model: string;
   enable_web_search: boolean;
   enable_tts: boolean;
+  search_provider: SearchProvider;
+  /** 检索专用 Key；bocha / tavily 必填，deepseek 留空则复用主模型 Key */
+  search_api_key: string;
+  /** 逗号分隔的优先域名，如 "gov.cn, people.com.cn"；空表示全网不限 */
+  search_domains: string;
   image_api_url: string;
   image_api_key: string;
   image_api_model: string;
   image_scope: ImageScope;
+  /** 最大审校轮次（1–3，默认 2）。放在设置里持久化，不占用底部命令岛。 */
+  max_review_rounds: number;
 }
 
 export interface RunOptions {
@@ -260,6 +277,56 @@ export interface RunOptions {
   platform: string;
   tone: string;
   maxReviewRounds: number;
+  /** 采编场景：定题深挖 / 探索火文 / 国际时事。选题会由模型判定，也可手动指定。 */
+  scenario: ScenarioKind;
+  /** 选题会达成的切入角与人类偏好，会一路传给 planner / writer / reviewer。 */
+  briefContext: string;
+  /** 参考文档 ID，正文留在后端，按 id 取用。 */
+  attachmentIds: string[];
+  /** 参考文档文件名，仅用于界面展示与历史还原。 */
+  attachmentNames: string[];
+}
+
+export type ScenarioKind = "fixed" | "viral" | "international";
+
+export const SCENARIO_LABELS: Record<ScenarioKind, string> = {
+  fixed: "定题深挖",
+  viral: "探索火文",
+  international: "国际时事",
+};
+
+/** 上传成功后后端回的信息；全文留在服务端，这里只有元数据与预览。 */
+export interface UploadedDoc {
+  doc_id: string;
+  filename: string;
+  char_count: number;
+  preview: string;
+}
+
+/** 选题会的一轮对话，只区分总编与策划 AI。 */
+export interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+/** 策划 AI 实时维护的拟定方案，命令岛「拟定方案卡」直接渲染它。 */
+export interface TopicProposal {
+  topic: string;
+  scenario: ScenarioKind;
+  scenario_label: string;
+  angle: string;
+  platform: string;
+  tone: string;
+  max_review_rounds: number;
+  ready_to_launch: boolean;
+}
+
+export interface IdeateResult {
+  reply: string;
+  search_used: boolean;
+  sources: ToolResult[];
+  proposal: TopicProposal;
+  attachment_names: string[];
 }
 
 export const PLATFORM_OPTIONS = [

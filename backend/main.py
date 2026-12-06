@@ -20,7 +20,7 @@ import logging
 import re
 import uuid
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from markdown_it import MarkdownIt
@@ -30,18 +30,29 @@ from orchestrator import Orchestrator, RevisionSession
 from schemas import (
     ExportRequest,
     ExportResponse,
+    IdeateRequest,
+    IdeateResponse,
     LexiconCreateRequest,
     LexiconPatchRequest,
     LexiconResponse,
+    ProbeModelsRequest,
+    ProbeModelsResponse,
+    ProbeSearchRequest,
+    ProbeSearchResponse,
     RevisionRequest,
     StudioRequest,
     TTSRequest,
     TTSResponse,
+    UploadResponse,
     VoiceOption,
 )
 from tools import compliance_rules
 from tools.compliance_rules import lexicon_summary
+from tools.ideation import run_ideate
+from tools.llm_client import LLMNotConfigured
+from tools.probe import probe_models, probe_search
 from tools.tts import VOICES, VOICE, format_duration, resolve_voice, synthesize_speech
+from tools.uploads import MAX_UPLOAD_BYTES, UploadError, save_document
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s | %(message)s")
 logger = logging.getLogger("pheme.main")
@@ -264,9 +275,84 @@ async def studio_tts(request: TTSRequest) -> TTSResponse:
 
 
 # ---------------------------------------------------------------------------
-# 导出
+# 文档上传与选题会（Phase 7）
 # ---------------------------------------------------------------------------
 
+
+@app.post("/api/studio/upload", response_model=UploadResponse)
+async def studio_upload(file: UploadFile = File(...)) -> UploadResponse:
+    """上传参考文档并抽取纯文本。
+
+    只回元信息与 200 字预览：全文留在 ``outputs/uploads/{doc_id}.json``，
+    后面的选题会与 4-Agent 都按 ``doc_id`` 取用，不重复搬运大段文本。
+    """
+    raw = await file.read()
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"文件超过 {MAX_UPLOAD_BYTES // (1024 * 1024)}MB 上限（{len(raw) // 1024}KB）。",
+        )
+    try:
+        saved = save_document(file.filename or "未命名文档", raw)
+    except UploadError as exc:
+        # 格式不支持、扫描件无文字层、文件损坏都归到这里，前端直接显示 detail
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    logger.info("上传文档 %s（%s，%d 字）", saved["doc_id"], saved["filename"], saved["char_count"])
+    return UploadResponse(**saved)
+
+
+@app.post("/api/studio/ideate", response_model=IdeateResponse)
+async def studio_ideate(request: IdeateRequest) -> IdeateResponse:
+    """选题会的一轮对话：场景识别 + 附件读取 + 按需联网 + 拟定方案。
+
+    没有 Key 时返回 400 而不是 SSE 错误事件：这是一次普通请求，前端据
+    ``code=llm_not_configured`` 弹设置窗，并在关闭后保留已输入内容和附件。
+    """
+    try:
+        return await run_ideate(request, settings)
+    except LLMNotConfigured as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "llm_not_configured", "detail": str(exc)},
+        ) from None
+    except Exception as exc:  # noqa: BLE001 - 模型/网络错误要给前端可读原因
+        logger.warning("选题会失败：%s", exc)
+        raise HTTPException(status_code=502, detail=f"选题会失败：{exc}") from None
+
+
+@app.post("/api/studio/probe-models", response_model=ProbeModelsResponse)
+async def studio_probe_models(request: ProbeModelsRequest) -> ProbeModelsResponse:
+    """验证上游连通性并返回可用模型名，供设置弹窗一键回填。
+
+    刻意**总是返回 200**：``ok=false`` 表示「配置/网络有问题」，
+    和「后端自己出错」是两回事。前端据 ``ok`` 渲染绿色或红色状态条。
+    Key 只用于这一次上游请求，不写日志、不落盘、不回显。
+    """
+    result = await probe_models(request.base_url, request.api_key, request.kind)
+    return ProbeModelsResponse(**result)
+
+
+@app.post("/api/studio/probe-search", response_model=ProbeSearchResponse)
+async def studio_probe_search(request: ProbeSearchRequest) -> ProbeSearchResponse:
+    """跑一次真实检索，给设置里的「测试信息源」用。
+
+    与 probe-models 一样总是返回 200：``ok=false`` 是「这个配置搜不到东西」，
+    不是「后端崩了」。Key 只在本次检索里用于请求上游，不落日志、不回显。
+    """
+    result = await probe_search(
+        search_provider=request.search_provider,
+        search_api_key=request.search_api_key,
+        search_domains=request.search_domains,
+        llm_base_url=request.llm_base_url,
+        llm_api_key=request.llm_api_key,
+        query=request.query,
+    )
+    return ProbeSearchResponse(**result)
+
+
+# ---------------------------------------------------------------------------
+# 导出
+# ---------------------------------------------------------------------------
 
 @app.post("/api/studio/export", response_model=ExportResponse)
 async def studio_export(request: ExportRequest) -> ExportResponse:

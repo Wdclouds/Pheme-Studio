@@ -24,6 +24,18 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 # 请求体
 # ---------------------------------------------------------------------------
 
+# 采编场景。选题会由模型判定，之后一路透传到 planner / writer / reviewer：
+# - fixed：有一个明确的题目要做深，重政策依据与数据核实
+# - viral：找老百姓关心、愿意转发的切口，重共鸣与案例
+# - international：涉及境外事件或国际比较，重多方立场与外事口径
+ScenarioKind = Literal["fixed", "viral", "international"]
+
+SCENARIO_LABELS: dict[str, str] = {
+    "fixed": "定题深挖",
+    "viral": "探索火文",
+    "international": "国际时事",
+}
+
 
 class LLMSettings(BaseModel):
     """前端设置弹窗透传的 BYOK 配置。
@@ -41,6 +53,12 @@ class LLMSettings(BaseModel):
     enable_web_search: bool = True
     enable_tts: bool = True
 
+    # 联网信息源：与文本模型解耦。auto 时按可用性自动挑一个。
+    search_provider: Literal["auto", "deepseek", "bocha", "tavily", "ddgs"] = "auto"
+    search_api_key: str = ""
+    # 逗号分隔的优先域名，如 "gov.cn, people.com.cn"；空表示全网不限
+    search_domains: str = ""
+
     image_api_url: str = ""
     image_api_key: str = ""
     image_api_model: str = ""
@@ -55,6 +73,10 @@ class LLMSettings(BaseModel):
             "llm_api_key": f"***{len(self.llm_api_key)}" if self.llm_api_key else "",
             "enable_web_search": self.enable_web_search,
             "enable_tts": self.enable_tts,
+            # 检索 Key 同样只暴露长度；域名偏好不含敏感信息，原样记录便于排查
+            "search_provider": self.search_provider,
+            "search_api_key": f"***{len(self.search_api_key)}" if self.search_api_key else "",
+            "search_domains": self.search_domains,
             "image_api_url": self.image_api_url,
             "image_scope": self.image_scope,
         }
@@ -69,6 +91,11 @@ class StudioRequest(BaseModel):
     platform: str = Field("微信公众号", max_length=80, description="发布平台")
     tone: str = Field("权威深度兼顾通俗", max_length=80, description="语气与调性")
     max_review_rounds: int = Field(2, ge=1, le=5, description="红蓝对抗最多打回轮数")
+
+    # 选题会（Phase 7）产出的上下文。三项都有默认值，旧客户端不传也能跑。
+    scenario: ScenarioKind = Field("fixed", description="采编场景：定题深挖 / 探索火文 / 国际时事")
+    brief_context: str = Field("", max_length=4000, description="选题会达成的切入角与人类偏好")
+    attachment_ids: list[str] = Field(default_factory=list, description="参考文档 ID，正文由后端读取")
 
     # 没有 demo 开关：永远走真实模型链路，未配置 Key 时由 SSE 的
     # llm_not_configured 事件明确告知，绝不返回写死的演示稿。
@@ -173,6 +200,10 @@ class SessionStartPayload(BaseModel):
     max_review_rounds: int
     settings: dict[str, Any]
     version: str = "0.1.0"
+    # 选题会打通后新增：前端 3 泳道追踪条与历史记录靠这两项还原「这场是怎么定下来的」
+    scenario: ScenarioKind = "fixed"
+    scenario_label: str = SCENARIO_LABELS["fixed"]
+    attachment_names: list[str] = Field(default_factory=list)
 
 
 class AgentStatusPayload(BaseModel):
@@ -341,6 +372,10 @@ class RevisionRequest(BaseModel):
     title: str = ""
     video_script: list[VideoScene] = Field(default_factory=list)
     editor_feedback: str = Field(..., min_length=2, max_length=2000, description="总编批注")
+    # 打回重写要沿用原会话的采编场景与参考文档：改这一版的依据不能中途丢掉
+    scenario: ScenarioKind = "fixed"
+    brief_context: str = Field("", max_length=4000)
+    attachment_ids: list[str] = Field(default_factory=list)
     settings: LLMSettings = Field(default_factory=LLMSettings)
 
     @field_validator("editor_feedback", "topic", "article_markdown")
@@ -465,3 +500,140 @@ class LexiconPatchRequest(BaseModel):
         if not cleaned:
             raise ValueError("terms 至少需要一个非空词条")
         return cleaned
+
+
+# ---------------------------------------------------------------------------
+# 文档上传（POST /api/studio/upload）
+# ---------------------------------------------------------------------------
+
+
+class UploadResponse(BaseModel):
+    """上传成功后回给前端的信息。全文留在磁盘，这里只给元数据与预览。"""
+
+    doc_id: str
+    filename: str
+    char_count: int
+    preview: str
+
+
+# ---------------------------------------------------------------------------
+# 选题会对话（POST /api/studio/ideate）
+# ---------------------------------------------------------------------------
+
+
+class ChatMessage(BaseModel):
+    """选题会里的一轮对话。只区分用户与策划 AI，系统提示由后端拼。"""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
+
+    @field_validator("content")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("消息内容不能为空白")
+        return cleaned
+
+
+class TopicProposal(BaseModel):
+    """策划 AI 实时维护的拟定方案。前端「拟定方案卡」直接渲染它。"""
+
+    topic: str = ""
+    scenario: ScenarioKind = "fixed"
+    scenario_label: str = SCENARIO_LABELS["fixed"]
+    angle: str = ""
+    platform: str = "微信公众号 + 抖音短视频"
+    tone: str = "权威深度兼顾通俗"
+    max_review_rounds: int = Field(default=2, ge=1, le=5)
+    # 只有题目与切入角都成立时才是 true，前端据此刻画「拍板」按钮的可用态
+    ready_to_launch: bool = False
+
+
+class RunOptionsHint(BaseModel):
+    """人类已经手动指定过的参数；AI 应当尊重它们，而不是覆盖。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    topic: str = ""
+    platform: str = ""
+    tone: str = ""
+    max_review_rounds: int | None = None
+
+
+class IdeateRequest(BaseModel):
+    """选题会的一次对话请求。``messages`` 是全量历史，后端不保存对话状态。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    messages: list[ChatMessage] = Field(..., min_length=1)
+    attachment_ids: list[str] = Field(default_factory=list)
+    base_options: RunOptionsHint | None = None
+    settings: LLMSettings = Field(default_factory=LLMSettings)
+
+
+class IdeateResponse(BaseModel):
+    reply: str
+    search_used: bool = False
+    sources: list[ToolResult] = Field(default_factory=list)
+    proposal: TopicProposal = Field(default_factory=lambda: TopicProposal())
+    # 命中的附件文件名，前端用它核对「AI 真的读到了我传的东西」
+    attachment_names: list[str] = Field(default_factory=list)
+
+
+class ProbeModelsRequest(BaseModel):
+    """探测上游 ``GET /models``。Key 只用于这一次请求，服务端不留存。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    base_url: str = ""
+    api_key: str = ""
+    # image 会把疑似生图模型排到列表前面，其余保持上游顺序
+    kind: Literal["llm", "image"] = "llm"
+
+
+class ProbeModelsResponse(BaseModel):
+    """探测结果。
+
+    ``ok=False`` 时 ``message`` 是给用户看的中文原因，前端直接展示，
+    不需要再翻译一次。失败也返回 200，避免前端把「配置写错了」当成服务故障。
+    """
+
+    ok: bool
+    latency_ms: int = 0
+    total: int = 0
+    models: list[str] = Field(default_factory=list)
+    message: str = ""
+
+
+class ProbeSearchRequest(BaseModel):
+    """测试联网信息源。Key 只用于这一次请求，服务端不留存。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    search_provider: Literal["auto", "deepseek", "bocha", "tavily", "ddgs"] = "auto"
+    search_api_key: str = ""
+    search_domains: str = ""
+    # auto 模式下判断能否复用 DeepSeek 的模型 Key
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    query: str = "人工智能"
+
+
+class ProbeSearchSample(BaseModel):
+    """测试结果里展示的前几条标题，够用户判断「这个引擎给的东西对不对味」。"""
+
+    title: str
+    source: str = ""
+    url: str = ""
+
+
+class ProbeSearchResponse(BaseModel):
+    """信息源测试结果。与 probe-models 一样，失败也是 200 + ``ok=False``。"""
+
+    ok: bool
+    provider: str = ""
+    latency_ms: int = 0
+    count: int = 0
+    samples: list[ProbeSearchSample] = Field(default_factory=list)
+    message: str = ""

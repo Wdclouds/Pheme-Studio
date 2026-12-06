@@ -563,6 +563,22 @@
 
 /* ---------------- 3. 详情 Sheet 抽屉样式 ---------------- */
 
+/* 策划阶段详情顶部的「本场是怎么定下来的」：场景标签 + 参考文档名 */
+.trace-context-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 14px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--secondary);
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.trace-context-card p { margin: 0; overflow-wrap: anywhere; }
+
 .trace-sheet-kicker {
   color: var(--muted-foreground);
   font-size: 11px;

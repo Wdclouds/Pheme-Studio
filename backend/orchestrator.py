@@ -36,6 +36,7 @@ from agents.reviewer import review_revised_draft, run_reviewer
 from agents.writer import Draft, run_writer
 from config import get_settings
 from schemas import (
+    SCENARIO_LABELS,
     AuditReportPayload,
     DonePayload,
     ErrorPayload,
@@ -231,6 +232,9 @@ class Orchestrator(SessionBase):
                 tone=req.tone,
                 max_review_rounds=req.max_review_rounds,
                 settings=req.settings.masked(),
+                scenario=req.scenario,
+                scenario_label=SCENARIO_LABELS[req.scenario],
+                attachment_names=ctx.attachment_names,
             ),
         )
         await ctx.pace(0.15)
@@ -239,6 +243,8 @@ class Orchestrator(SessionBase):
             f"选题收到：{req.topic}。平台 {req.platform}，调性 {req.tone}，"
             f"最多 {req.max_review_rounds} 轮审校。"
         )
+        if ctx.attachment_names:
+            opening += f"本轮以 {len(ctx.attachment_names)} 份参考文档为素材。"
         async for ev in stream_message(ctx, "opc", 0, opening, kind="statement"):
             yield ev
         await ctx.pace(0.15)
@@ -349,6 +355,10 @@ class RevisionSession(SessionBase):
             platform=r.platform,
             tone=r.tone,
             max_review_rounds=1,
+            # 打回重写沿用原会话的场景与附件：改这一版的依据不能中途丢掉
+            scenario=r.scenario,
+            brief_context=r.brief_context,
+            attachment_ids=list(r.attachment_ids),
             settings=r.settings,
         )
 
@@ -379,6 +389,9 @@ class RevisionSession(SessionBase):
                 tone=r.tone,
                 max_review_rounds=round_no,
                 settings=r.settings.masked(),
+                scenario=r.scenario,
+                scenario_label=SCENARIO_LABELS[r.scenario],
+                attachment_names=ctx.attachment_names,
             ),
         )
         await ctx.pace(0.12)

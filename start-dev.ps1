@@ -258,6 +258,56 @@ if (-not $BackendOnly) {
   }
 }
 
+# ---------- 3.5 后端网络：国内模型端点直连 ----------
+# 背景：Windows 上 Python 的 urllib 会读注册表里的系统代理
+#（HKCU\...\Internet Settings 的 ProxyEnable / ProxyServer）。
+# 而一旦环境里出现 NO_PROXY，urllib 就**只认环境变量、不再读注册表** ——
+# 也就是说只设 NO_PROXY 会把系统代理整个丢掉，海外 OpenAI 端点也会变直连。
+# 所以这里两件事一起做：
+#   1) 环境里没有 HTTP(S)_PROXY 时，把注册表里的系统代理补进来（海外端点继续走它）；
+#   2) 设 NO_PROXY，让国内模型端点绕过代理直连。
+# 只改本脚本进程的环境变量，Start-Process 起的后端窗口会继承它。
+$NoProxyHosts = '127.0.0.1,localhost,api.deepseek.com,ark.cn-beijing.volces.com,api.siliconflow.cn,dashscope.aliyuncs.com,open.bigmodel.cn'
+
+Write-Step '配置后端网络（国内模型端点直连）'
+
+$systemProxy = ''
+try {
+  $inetKey = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop
+  if ($inetKey.ProxyEnable -eq 1 -and $inetKey.ProxyServer) {
+    $systemProxy = [string]$inetKey.ProxyServer
+  }
+} catch {
+  # 读不到注册表就当作没有系统代理，不阻断启动
+}
+
+# ProxyServer 也可能是 "http=127.0.0.1:7897;https=..." 这种按协议分开写的形式
+if ($systemProxy -match '=') {
+  foreach ($part in ($systemProxy -split ';')) {
+    if ($part -match '^\s*https?\s*=\s*(.+)$') { $systemProxy = $Matches[1].Trim(); break }
+  }
+}
+if ($systemProxy -and $systemProxy -notmatch '^[a-zA-Z][a-zA-Z0-9+.-]*://') {
+  $systemProxy = "http://$systemProxy"
+}
+
+if ($env:HTTPS_PROXY -or $env:HTTP_PROXY) {
+  $shownProxy = if ($env:HTTPS_PROXY) { $env:HTTPS_PROXY } else { $env:HTTP_PROXY }
+  Write-Ok "沿用环境里已有的代理：$shownProxy"
+} elseif ($systemProxy) {
+  $env:HTTPS_PROXY = $systemProxy
+  $env:HTTP_PROXY = $systemProxy
+  $env:https_proxy = $systemProxy
+  $env:http_proxy = $systemProxy
+  Write-Ok "已接管系统代理：$systemProxy（海外端点继续走它）"
+} else {
+  Write-Warn2 '未检测到系统代理，后端将全部直连'
+}
+
+$env:NO_PROXY = $NoProxyHosts
+$env:no_proxy = $NoProxyHosts
+Write-Ok '国内模型端点已设为直连（NO_PROXY）：DeepSeek / 火山方舟 / 硅基流动 / 通义 / 智谱'
+
 # ---------- 4. 启动 ----------
 $started = @()
 

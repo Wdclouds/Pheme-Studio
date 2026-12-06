@@ -24,11 +24,21 @@ from collections.abc import AsyncIterator
 from agents.base import AgentContext, full_message, status, stream_message
 from agents.planner import Plan
 from agents.writer import Draft
-from schemas import AuditIssue, AuditReportPayload, EventType, SSEEvent
+from schemas import SCENARIO_LABELS, AuditIssue, AuditReportPayload, EventType, SSEEvent
 from tools.compliance_rules import scan_text
 from tools.llm_client import LLMError
+from tools.uploads import load_summaries
 
 logger = logging.getLogger("pheme.reviewer")
+
+_INTERNATIONAL_RULES = """
+
+本稿是**国际时事**选题，额外执行以下口径审查（与前九条同等重要）：
+8. 情绪化站队：出现「必然」「注定」「一败涂地」「阳奉阴违」这类替国家下判断的表述列 high；
+9. 未证实传言：引用外媒或他方单方消息而未注明「据某媒体报道」的，列 high；
+10. 缺失立场对照：全文只有一方叙述、没有至少两方的可溯源表态，列 medium；
+11. 缺失中国视角：没有说清对我国相关产业、行业或公众的影响，列 medium。"""
+
 
 _REVIEWER_SYSTEM = """你是融媒体中心的红队审校（红军），职责是挑错，不是点赞。输出 JSON：
 {
@@ -258,6 +268,15 @@ async def _review(
     return report, _rule_tool_payload(hits, rule.score, llm_note)
 
 
+def _reviewer_system(ctx: AgentContext) -> str:
+    """按场景拼出审校规则。
+
+    国际时事要额外守外事与口径的规矩；这些规则不该塞进固定系统提示，
+    否则跑一次定题深挖也要被问「立场对照在哪」，审校就成了噪音。
+    """
+    return _REVIEWER_SYSTEM + (_INTERNATIONAL_RULES if ctx.request.scenario == "international" else "")
+
+
 async def _llm_review(
     ctx: AgentContext, draft: Draft, plan: Plan | None, round_no: int
 ) -> tuple[dict, str]:
@@ -271,14 +290,28 @@ async def _llm_review(
         return {}, "未配置模型，本轮仅有规则分。"
     src = plan.to_brief() if plan else "（无策划简报）"
     user = (
-        f"选题：{ctx.request.topic}\n平台：{ctx.request.platform}\n\n"
+        f"选题：{ctx.request.topic}\n平台：{ctx.request.platform}\n"
+        f"采编场景：{SCENARIO_LABELS[ctx.request.scenario]}\n\n"
         f"策划阶段声明的信源与待核实点：\n{src}\n\n"
+    )
+    # 附件是「一手事实依据」：审校要拿它核对正文有没有歪曲或捏造文档里的数据，
+    # 因此给的是能覆盖关键数字的摘要版，而不是全文（全文会挤掉正文本身）。
+    if ctx.request.attachment_ids:
+        summary_text, names = load_summaries(ctx.request.attachment_ids)
+        if names:
+            user += (
+                "【一手事实依据（参考文档摘要，用于核对正文是否歪曲或捏造其数据）】\n"
+                f"{summary_text}\n\n"
+            )
+    if ctx.request.brief_context:
+        user += f"【选题会共识】\n{ctx.request.brief_context}\n\n"
+    user += (
         f"待审正文：\n{draft.article_markdown}\n\n"
         f"短视频口播：\n" + "\n".join(f"{s.scene}. {s.narration}" for s in draft.video_script)
     )
     try:
         data = await ctx.llm.complete_json(
-            [{"role": "system", "content": _REVIEWER_SYSTEM}, {"role": "user", "content": user}],
+            [{"role": "system", "content": _reviewer_system(ctx)}, {"role": "user", "content": user}],
             temperature=0.1,
             max_tokens=3000,
         )

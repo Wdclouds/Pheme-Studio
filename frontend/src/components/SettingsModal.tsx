@@ -7,7 +7,18 @@
  */
 
 import { useEffect, useState } from "react";
-import { Cpu, Eye, EyeOff, Image as ImageIcon, KeyRound, Link2, Search, Volume2 } from "lucide-react";
+import {
+  Cpu,
+  Eye,
+  EyeOff,
+  Gauge,
+  Globe,
+  Image as ImageIcon,
+  KeyRound,
+  Link2,
+  Search,
+  Volume2,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +33,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { DEFAULT_SETTINGS, VENDOR_PRESETS } from "@/lib/settings";
+import { ProbeModelsPanel } from "@/components/ProbeModelsPanel";
+import { SearchSourcePanel } from "@/components/SearchSourcePanel";
 import { cn } from "@/lib/utils";
 import type { StudioSettings } from "@/types/studio";
 
@@ -181,6 +194,17 @@ export function SettingsModal({ open, settings, onOpenChange, onChange }: Settin
               </div>
             </div>
 
+            {/* 验证上游：拉取 /models，点胶囊直接回填模型名。用正在编辑的值去探，
+                这样改完地址不用先保存就能验证。 */}
+            <ProbeModelsPanel
+              apiBaseUrl={settings.apiBaseUrl}
+              baseUrl={settings.llm_base_url}
+              apiKey={settings.llm_api_key}
+              kind="llm"
+              currentModel={settings.llm_model}
+              onPick={(model) => onChange({ llm_model: model })}
+            />
+
             <p className="rounded-md border border-border/70 bg-secondary/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
               仅存在于本地浏览器（localStorage），不会写入代码或提交到 Git。
               {settings.llm_api_key && (
@@ -189,6 +213,22 @@ export function SettingsModal({ open, settings, onOpenChange, onChange }: Settin
                 </span>
               )}
             </p>
+          </FieldGroup>
+
+          <FieldGroup
+            icon={<Globe className="size-4" />}
+            title="联网信息源"
+            desc="检索与文本模型解耦：换写作模型不必重置信源，也可以单独指定权威站点优先。"
+          >
+            <SearchSourcePanel
+              apiBaseUrl={settings.apiBaseUrl}
+              provider={settings.search_provider}
+              apiKey={settings.search_api_key}
+              domains={settings.search_domains}
+              llmBaseUrl={settings.llm_base_url}
+              llmApiKey={settings.llm_api_key}
+              onChange={onChange}
+            />
           </FieldGroup>
 
           <FieldGroup
@@ -211,6 +251,41 @@ export function SettingsModal({ open, settings, onOpenChange, onChange }: Settin
                 checked={settings.enable_tts}
                 onCheckedChange={(v) => onChange({ enable_tts: v })}
               />
+            </div>
+          </FieldGroup>
+
+          <FieldGroup
+            icon={<Gauge className="size-4" />}
+            title="红蓝对抗审校"
+            desc="主笔与审校最多来回几轮。轮次越多越稳，也越慢越贵——不通过会按审校意见定向重写，而不是重写整篇。"
+          >
+            <div className="space-y-1.5">
+              <Label className="text-xs text-muted-foreground">最大审校轮次</Label>
+              <div className="flex gap-2">
+                {(
+                  [
+                    [1, "1 轮", "最快，审校不过也直接进签发"],
+                    [2, "2 轮", "默认：一次打回重写足够"],
+                    [3, "3 轮", "最严，适合重要稿件"],
+                  ] as const
+                ).map(([value, label, hint]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    title={hint}
+                    onClick={() => onChange({ max_review_rounds: value })}
+                    className={cn(
+                      "flex-1 rounded-md border px-3 py-2 text-left text-xs transition-colors",
+                      settings.max_review_rounds === value
+                        ? "border-primary bg-primary/10 text-foreground"
+                        : "border-border bg-secondary/40 text-muted-foreground hover:border-primary/50",
+                    )}
+                  >
+                    <div className="font-medium">{label}</div>
+                    <div className="mt-0.5 text-[10px] opacity-70">{hint}</div>
+                  </button>
+                ))}
+              </div>
             </div>
           </FieldGroup>
 
@@ -263,6 +338,16 @@ export function SettingsModal({ open, settings, onOpenChange, onChange }: Settin
               </div>
             </div>
 
+            {/* 验证上游：生图端点通常返回几十个模型，后端会把疑似生图的排前面 */}
+            <ProbeModelsPanel
+              apiBaseUrl={settings.apiBaseUrl}
+              baseUrl={settings.image_api_url}
+              apiKey={settings.image_api_key}
+              kind="image"
+              currentModel={settings.image_api_model}
+              onPick={(model) => onChange({ image_api_model: model })}
+            />
+
             {/* 生图范围：直接决定这一场会花掉多少张图，所以放在端点配置旁边 */}
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">生图范围</Label>
@@ -279,14 +364,16 @@ export function SettingsModal({ open, settings, onOpenChange, onChange }: Settin
                     title={hint}
                     onClick={() => onChange({ image_scope: value })}
                     className={cn(
-                      "flex-1 rounded-md border px-3 py-2 text-left text-xs transition-colors",
+                      // min-w-0 + 断行：两列平分宽度时，长说明不能把卡片撑破
+                      "min-w-0 flex-1 rounded-md border px-3 py-2 text-left text-xs transition-colors",
                       settings.image_scope === value
                         ? "border-primary bg-primary/10 text-foreground"
                         : "border-border bg-secondary/40 text-muted-foreground hover:border-primary/50",
                     )}
                   >
-                    <div className="font-medium">{label}</div>
-                    <div className="mt-0.5 text-[10px] opacity-70">{hint}</div>
+                    <div className="truncate font-medium">{label}</div>
+                    {/* 说明文字允许换行，行高放松一点，两列并排时不会叠字 */}
+                    <div className="mt-1 text-[10px] leading-snug break-words opacity-70">{hint}</div>
                   </button>
                 ))}
               </div>

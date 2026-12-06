@@ -8,7 +8,11 @@
 import type {
   AssetReadyPayload,
   AuditReportPayload,
+  ChatTurn,
   DraftUpdatePayload,
+  IdeateResult,
+  StudioSettings,
+  UploadedDoc,
 } from "@/types/studio";
 
 export interface HealthInfo {
@@ -94,6 +98,164 @@ export async function exportStudio(params: {
   // 立刻 revoke 会让部分浏览器来不及开始下载，延迟释放
   setTimeout(() => URL.revokeObjectURL(url), 4000);
   return data.filename;
+}
+
+// ---------------------------------------------------------------------------
+// 文档上传与选题会（Phase 7）
+// ---------------------------------------------------------------------------
+
+/** 后端的业务错误：`code` 用来区分「缺 Key」与真正的失败。 */
+export class ApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(message: string, code: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** 从后端的错误体里抠出 code：FastAPI 的 detail 可能是字符串，也可能是对象。 */
+async function readError(res: Response): Promise<ApiError> {
+  let code = "http_error";
+  let message = `HTTP ${res.status}`;
+  try {
+    const body = (await res.json()) as { detail?: unknown; code?: unknown };
+    if (typeof body.code === "string") code = body.code;
+    const detail = body.detail;
+    if (typeof detail === "string") {
+      message = detail;
+    } else if (detail && typeof detail === "object") {
+      const inner = detail as { code?: unknown; detail?: unknown };
+      if (typeof inner.code === "string") code = inner.code;
+      if (typeof inner.detail === "string") message = inner.detail;
+    }
+  } catch {
+    /* 不是 JSON 就用状态码 */
+  }
+  return new ApiError(message, code, res.status);
+}
+
+/** 上传参考文档，返回 doc_id 与预览。格式或大小不合规时抛 ApiError（status 400）。 */
+export async function uploadDocument(baseUrl: string, file: File): Promise<UploadedDoc> {
+  const form = new FormData();
+  form.append("file", file);
+  // 不要手动设 Content-Type：浏览器要自己加 multipart 的 boundary
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/studio/upload`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) throw await readError(res);
+  return (await res.json()) as UploadedDoc;
+}
+
+/** 探测结果：ok=false 时 message 是给用户看的中文原因，直接展示即可。 */
+export interface ProbeModelsResult {
+  ok: boolean;
+  latency_ms: number;
+  total: number;
+  models: string[];
+  message: string;
+}
+
+/**
+ * 验证上游连通性并列出可用模型。
+ *
+ * 后端刻意总是返回 200（网络/鉴权问题也是 ok=false），所以这里不把
+ * 业务失败当异常抛——只有网络层真的断了才走 catch。
+ */
+export async function probeModels(
+  apiBaseUrl: string,
+  payload: { base_url: string; api_key: string; kind: "llm" | "image" },
+): Promise<ProbeModelsResult> {
+  const res = await fetch(`${apiBaseUrl.replace(/\/+$/, "")}/api/studio/probe-models`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await readError(res);
+  return (await res.json()) as ProbeModelsResult;
+}
+
+/** 信息源测试结果：samples 只带前 2 条，够判断「搜出来的东西对不对味」。 */
+export interface ProbeSearchResult {
+  ok: boolean;
+  provider: string;
+  latency_ms: number;
+  count: number;
+  samples: { title: string; source: string; url: string }[];
+  message: string;
+}
+
+/**
+ * 测试联网信息源：跑一次真实检索。
+ *
+ * 与 probeModels 一样，后端总是返回 200，业务失败在 `ok=false` + `message` 里。
+ */
+export async function probeSearch(
+  apiBaseUrl: string,
+  payload: {
+    search_provider: string;
+    search_api_key: string;
+    search_domains: string;
+    llm_base_url: string;
+    llm_api_key: string;
+    query?: string;
+  },
+): Promise<ProbeSearchResult> {
+  const res = await fetch(`${apiBaseUrl.replace(/\/+$/, "")}/api/studio/probe-search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await readError(res);
+  return (await res.json()) as ProbeSearchResult;
+}
+
+/** 发起一轮选题会对话。没有 Key 时后端返回 400 + code=llm_not_configured。 */
+export async function ideateTopic(
+  baseUrl: string,
+  payload: {
+    messages: ChatTurn[];
+    attachmentIds: string[];
+    settings: StudioSettings;
+    baseOptions?: { topic: string; platform: string; tone: string; maxReviewRounds: number };
+  },
+): Promise<IdeateResult> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/studio/ideate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messages: payload.messages,
+      attachment_ids: payload.attachmentIds,
+      base_options: payload.baseOptions
+        ? {
+            topic: payload.baseOptions.topic,
+            platform: payload.baseOptions.platform,
+            tone: payload.baseOptions.tone,
+            max_review_rounds: payload.baseOptions.maxReviewRounds,
+          }
+        : null,
+      settings: {
+        llm_base_url: payload.settings.llm_base_url,
+        llm_api_key: payload.settings.llm_api_key,
+        llm_model: payload.settings.llm_model,
+        enable_web_search: payload.settings.enable_web_search,
+        enable_tts: payload.settings.enable_tts,
+        search_provider: payload.settings.search_provider,
+        search_api_key: payload.settings.search_api_key,
+        search_domains: payload.settings.search_domains,
+        image_api_url: payload.settings.image_api_url,
+        image_api_key: payload.settings.image_api_key,
+        image_api_model: payload.settings.image_api_model,
+        image_scope: payload.settings.image_scope,
+      },
+    }),
+  });
+  if (!res.ok) throw await readError(res);
+  return (await res.json()) as IdeateResult;
 }
 
 // ---------------------------------------------------------------------------

@@ -603,6 +603,21 @@ export function PipelineRibbon({ state }: { state: StreamState }) {
                 <X size={18} />
               </SheetClose>
               <div className="trace-sheet-body">
+                {/* 策划阶段详情里最先展示「这场是怎么定下来的」：场景与挂载的参考文档 */}
+                {detailEntry.stage === 'planner' && (state.sessionStart?.scenario_label || state.sessionStart?.attachment_names?.length) && (
+                  <div className="trace-context-card">
+                    <span className="trace-badge" data-tone="io">
+                      {state.sessionStart?.scenario_label ?? '定题深挖'}
+                    </span>
+                    {state.sessionStart?.attachment_names?.length ? (
+                      <p>
+                        参考文档：{state.sessionStart.attachment_names.join('、')}
+                      </p>
+                    ) : (
+                      <p>本场没有挂载参考文档。</p>
+                    )}
+                  </div>
+                )}
                 {detailEntry.errorDetail ? (
                   <div className="trace-sheet-card" data-tone="alert">
                     <strong>{detailEntry.errorDetail.code || '执行异常'}</strong>

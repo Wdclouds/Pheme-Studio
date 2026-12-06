@@ -29,6 +29,7 @@ import type {
   MessageKind,
   RunOptions,
   SessionStartPayload,
+  ScenarioKind,
   StudioEvent,
   StudioSettings,
   ToolCallPayload,
@@ -366,12 +367,19 @@ export function useStudioStream(settings: StudioSettings) {
           platform: options.platform,
           tone: options.tone,
           max_review_rounds: options.maxReviewRounds,
+          // 选题会的产出：场景决定检索侧重与写作结构，附件是 agent 层的一手素材
+          scenario: options.scenario,
+          brief_context: options.briefContext,
+          attachment_ids: options.attachmentIds,
           settings: {
             llm_base_url: settings.llm_base_url,
             llm_api_key: settings.llm_api_key,
             llm_model: settings.llm_model,
             enable_web_search: settings.enable_web_search,
             enable_tts: settings.enable_tts,
+            search_provider: settings.search_provider,
+            search_api_key: settings.search_api_key,
+            search_domains: settings.search_domains,
             image_api_url: settings.image_api_url,
             image_api_key: settings.image_api_key,
             image_api_model: settings.image_api_model,
@@ -397,6 +405,9 @@ export function useStudioStream(settings: StudioSettings) {
       tone: string;
       maxReviewRounds: number;
       editorFeedback: string;
+      scenario: ScenarioKind;
+      briefContext: string;
+      attachmentIds: string[];
     }) => {
       const draft = state.drafts[state.drafts.length - 1];
       if (!draft) return;
@@ -412,12 +423,19 @@ export function useStudioStream(settings: StudioSettings) {
           title: draft.title,
           video_script: draft.video_script,
           editor_feedback: options.editorFeedback,
+          // 打回重写沿用原会话的场景与附件：改这一版的依据不能中途丢掉
+          scenario: options.scenario,
+          brief_context: options.briefContext,
+          attachment_ids: options.attachmentIds,
           settings: {
             llm_base_url: settings.llm_base_url,
             llm_api_key: settings.llm_api_key,
             llm_model: settings.llm_model,
             enable_web_search: settings.enable_web_search,
             enable_tts: settings.enable_tts,
+            search_provider: settings.search_provider,
+            search_api_key: settings.search_api_key,
+            search_domains: settings.search_domains,
             image_api_url: settings.image_api_url,
             image_api_key: settings.image_api_key,
             image_api_model: settings.image_api_model,

@@ -22,10 +22,17 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   llm_model: "deepseek-flash",
   enable_web_search: true,
   enable_tts: true,
+  // auto：有 DeepSeek Key 就走 DeepSeek 检索，否则落到免 Key 的 ddgs
+  search_provider: "auto",
+  search_api_key: "",
+  search_domains: "",
   image_api_url: "",
   image_api_key: "",
   image_api_model: "",
   image_scope: "cover_only",
+  // 红蓝对抗最多审几轮。以前在命令岛的参数面板里改，现在收进设置弹窗，
+  // 否则它会和选题会对话叠在一起，把岛台撑高。
+  max_review_rounds: 2,
 };
 
 export interface VendorPreset {
@@ -42,8 +49,10 @@ export const VENDOR_PRESETS: VendorPreset[] = [
     id: "deepseek",
     name: "DeepSeek",
     baseUrl: "https://api.deepseek.com/v1",
+    // deepseek-chat 已退役；当前线上是 v4.1-flash 对应的 deepseek-flash，
+    // 需要更强推理时换成 deepseek-v4-pro。
     model: "deepseek-flash",
-    hint: "便宜、中文好，比赛演示首选",
+    hint: "便宜、中文好，比赛演示首选（备选 deepseek-v4-pro）",
   },
   {
     id: "siliconflow",

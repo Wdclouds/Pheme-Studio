@@ -18,6 +18,7 @@ from typing import Any
 
 from schemas import AgentName, BaseModel, EventType, SSEEvent, StudioRequest, make_event
 from tools.llm_client import LLMClient
+from tools.uploads import load_texts
 
 # 每个 Agent 在协作流里显示的名字，前端拓扑灯与消息气泡共用。
 AGENT_LABEL: dict[str, str] = {
@@ -62,6 +63,27 @@ class AgentContext:
     speed: float = 1.0
     llm: LLMClient | None = None
     state: SessionState = field(default_factory=SessionState)
+    _attachments: tuple[str, list[str]] | None = field(default=None, repr=False)
+
+    @property
+    def attachments(self) -> tuple[str, list[str]]:
+        """参考文档的正文与文件名，首次访问时从磁盘读取。
+
+        三个 Agent 都要用同一份素材（策划当第一手资料、主笔照着写、审校拿来核对），
+        但每次会话只读一次盘：``load_texts`` 会把几万字的 JSON 读进来，重复调用
+        纯属浪费。缓存放在上下文里，会话结束即释放。
+        """
+        if self._attachments is None:
+            self._attachments = load_texts(self.request.attachment_ids)
+        return self._attachments
+
+    @property
+    def attachment_text(self) -> str:
+        return self.attachments[0]
+
+    @property
+    def attachment_names(self) -> list[str]:
+        return self.attachments[1]
 
     async def pace(self, seconds: float) -> None:
         """按倍率等待。``speed`` 越大越快；下限 1ms 防止忙等。"""

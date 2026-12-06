@@ -1,6 +1,7 @@
 import { BookOpen, PanelLeftClose, PanelLeftOpen, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { HistoryRecord } from '@/hooks/useStudioHistory';
+import { SCENARIO_LABELS } from '@/types/studio';
 
 interface Props {
   collapsed:boolean; onToggle:()=>void; entries:HistoryRecord[]; selected:string|null; busy:boolean;
@@ -21,6 +22,11 @@ export function HistorySidebar({collapsed,onToggle,entries,selected,busy,onNew,o
         <button type="button" disabled={busy} aria-current={row.id===selected?'page':undefined} className="min-w-0 flex-1 px-2 py-2.5 text-left disabled:opacity-50" onClick={()=>onOpen(row)}>
           <span className="block truncate text-sm font-medium" title={row.title}>{row.title}</span>
           <span className="mt-1 block text-[11px] text-muted-foreground">{date.format(row.createdAt)} · 第 {row.rounds} 轮 · {row.finalScore == null?'待审':`${row.finalScore} 分`}</span>
+          {/* 场景与附件数一并显示：同一选题用不同场景写过，光看标题分不出来 */}
+          <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+            <span className="rounded border border-border bg-[var(--agent-bg)] px-1 leading-4">{SCENARIO_LABELS[row.options.scenario] ?? '定题深挖'}</span>
+            {(row.options.attachmentNames?.length ?? 0) > 0 && <span>📎 {row.options.attachmentNames.length} 份文档</span>}
+          </span>
         </button>
         <Button size="icon" variant="ghost" disabled={busy} title="删除记录" aria-label={'删除记录：'+row.title} onClick={()=>onDelete(row.id)}><Trash2/></Button>
       </div>) : <p className="px-2 text-xs leading-6 text-muted-foreground">还没有历史稿件。<br/>产出第一稿后，会话会自动保存在这里。</p>)}

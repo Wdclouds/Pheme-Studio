@@ -1,38 +1,255 @@
-.command-island { position: absolute; left: 50%; bottom: max(1.25rem, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10; width: min(720px, calc(100% - 32px)); padding: 8px; background: rgb(255 255 255 / 92%); backdrop-filter: blur(14px); border: 1px solid var(--border); box-shadow: 0 5px 24px rgb(17 24 39 / 8%), 0 1px 4px rgb(17 24 39 / 4%); border-radius: 28px; }
-.command-mode-switch { position: absolute; bottom: calc(100% + 5px); left: 13px; display: flex; align-items: center; gap: 4px; background: var(--background); color: var(--muted-foreground); border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; font-size: 11px; }
-.command-row { display: flex; align-items: center; gap: 8px; padding: 0 1px 0 12px; }
-.command-pen { flex: none; color: var(--agent-text); }
-.command-row textarea { flex: 1; min-width: 0; align-self: center; border: 0; padding: 7px 2px; outline: none; resize: none; font: inherit; font-size: 14px; line-height: 22px; background: transparent; }
+/*
+ * 底部悬浮命令岛。
+ * 收起态是极简单行（上传 / 输入 / 聊选题 / 启动），展开态向上浮出选题会面板。
+ * 参数不在这里调：场景、平台、调性由策划 AI 推断，审校轮次在设置弹窗里。
+ * 纯白低饱和：只用全局语义令牌与 --agent-* / --tool-* 两组现有色，不引入新色系。
+ */
+.command-island {
+  position: absolute;
+  left: 50%;
+  bottom: max(1.25rem, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 10;
+  width: min(720px, calc(100% - 32px));
+  padding: 8px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  box-shadow: 0 5px 24px rgb(17 24 39 / 8%), 0 1px 4px rgb(17 24 39 / 4%);
+  border-radius: 28px;
+}
+/* 拖文档进来时整岛换成虚线描边，提示「松手就上传」 */
+.command-island[data-dragging='true'] { border-color: var(--tool-text); border-style: dashed; background: rgb(255 255 255 / 97%); }
+
+.command-mode-switch {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 13px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--background);
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+}
+
+.command-row { display: flex; align-items: center; gap: 6px; padding: 0 1px 0 6px; }
+.command-row textarea {
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+  border: 0;
+  padding: 7px 2px;
+  outline: none;
+  resize: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  background: transparent;
+}
 .command-island[data-expanded='true'] .command-row textarea { field-sizing: content; max-height: 90px; }
 .command-row textarea::placeholder { color: var(--muted-foreground); }
 .command-island:has(textarea:focus-visible) { border-color: var(--agent-text); }
-.command-toggle, .command-submit { display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; }
-.command-toggle { max-width: 42%; gap: 6px; min-height: 34px; padding: 0 10px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; white-space: nowrap; }
-.command-toggle span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.command-toggle svg { flex: none; transition: transform 180ms ease; }
-.command-island[data-expanded='true'] .command-toggle svg { transform: rotate(180deg); }
-.command-submit { width: 38px; height: 38px; flex: none; color: var(--primary-foreground); background: var(--primary); }
+
+/* 上传与参数图标：与输入框同高的圆形幽灵按钮，不抢视觉 */
+.command-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  color: var(--agent-text);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.command-icon:hover { background: var(--agent-bg); color: var(--foreground); }
+.command-icon:disabled { opacity: .45; }
+/* 原生 file input 隐藏但保留在可访问树外，由图标按钮代点 */
+.command-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+.command-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  color: var(--primary-foreground);
+  background: var(--primary);
+}
 .command-submit:hover { opacity: .88; }
+
+/* 「聊选题」是与启动并列的显式入口：回车默认走它，所以要有可见按钮 */
+.command-submit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--agent-text);
+  font-size: 11.5px;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.command-submit-pill:hover { background: var(--agent-bg); border-color: var(--agent-border); }
+.command-submit-pill:disabled { opacity: .5; }
+
 .command-island button:focus-visible, .command-island select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .command-island button:disabled { opacity: .5; }
+
+/* 展开动画：0fr → 1fr 让高度平滑过渡，且不需要知道内容高度。
+   每个面板用自己的 data-open：岛台可能同时是展开态（选题会开了），
+   但参数面板没开，用 岛台的 data-expanded 统一控制会把两个一起拉开。 */
 .command-panel { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows 180ms cubic-bezier(.2,.8,.2,1), opacity 120ms ease, visibility 0s linear 180ms; }
-.command-island[data-expanded='true'] .command-panel { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition-duration: 240ms, 180ms, 0s; }
+.command-panel[data-open='true'] { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition-duration: 240ms, 180ms, 0s; }
 .command-panel-clip { min-height: 0; overflow: hidden; }
-.command-panel-inside { max-height: 47dvh; overflow: auto; padding: 13px 13px 17px; border-bottom: 1px solid var(--border); margin-bottom: 7px; }
+.command-panel-inside { max-height: 40dvh; overflow: auto; padding: 13px 13px 15px; border-bottom: 1px solid var(--border); margin-bottom: 7px; }
+
+/* 命令岛是悬浮层，展开后会盖住下面的编辑台。给滚动区底部让出空白（取面板常见高度 260px）：
+   用户滚到底时内容能完整露出，不会被岛台压住一半。首屏不受影响。 */
+main:has(.command-panel[data-open='true']) .output-workspace { padding-bottom: 268px; }
 .command-panel-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 5px; font-size: 14px; }
 .command-panel-head small { display: flex; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: 10px; }
-.command-samples { display: flex; flex-wrap: wrap; gap: 5px; margin: 12px 0 14px; }
-.command-samples button { height: 26px; padding: 0 9px; font-size: 11px; font-weight: 400; color: var(--agent-text); }
-.command-samples button:hover, .command-mode-switch:hover { background: var(--agent-bg); }
-.command-fields { display: grid; grid-template-columns: 1.5fr 1.2fr .8fr; gap: 10px; }
-.command-fields label { display: grid; gap: 4px; min-width: 0; font-size: 11px; color: var(--muted-foreground); }
-.command-fields select { height: 34px; width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 0 4px; color: var(--foreground); background: var(--background); font-size: 12px; }
-.command-instruction, .command-error { margin-top: 9px; font-size: 13px; line-height: 1.65; color: var(--muted-foreground); }
-.command-error { color: var(--alert-text); }
+
+.command-meeting-actions { display: inline-flex; align-items: center; gap: 4px; }
+.command-meeting-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.command-meeting-actions button:hover { background: var(--agent-bg); color: var(--foreground); }
+
+/* 对话流：紧凑，最多 200px，超出滚动 */
+.command-chat { max-height: 200px; overflow-y: auto; overscroll-behavior: contain; margin: 11px 0 0; padding-right: 3px; }
+.command-chat-hint { font-size: 12.5px; line-height: 1.7; color: var(--muted-foreground); }
+.command-chat-turn { margin-bottom: 9px; font-size: 13px; line-height: 1.68; }
+.command-chat-who { display: block; margin-bottom: 2px; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; color: var(--muted-foreground); }
+.command-chat-turn[data-role='user'] .command-chat-who { color: var(--tool-text); }
+.command-chat-turn p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.command-chat-thinking { font-size: 12px; color: var(--muted-foreground); }
+
+/* 联网信源小标签：紧凑、低饱和，只说明「查过什么」，不抢方案卡的注意力 */
+.command-sources { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.command-source-tag {
+  max-width: 22em;
+  padding: 1px 7px;
+  border: 1px solid var(--tool-border);
+  border-radius: 999px;
+  background: var(--tool-bg);
+  color: var(--tool-text);
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.command-source-tag:hover { text-decoration: underline; text-underline-offset: 2px; }
+.command-source-tag[data-muted='true'] { border-color: var(--border); background: var(--muted); color: var(--muted-foreground); }
+
+.command-mode-switch:hover { background: var(--agent-bg); }
+
+.command-instruction { margin-top: 9px; font-size: 12.5px; line-height: 1.65; color: var(--muted-foreground); }
+.command-error { margin-top: 9px; font-size: 12.5px; line-height: 1.65; color: var(--alert-text); }
+/* 输入行上方的轻量提示：不占面板高度，只在真的按了回车之后出现 */
+.command-inline-alert { margin: 0 0 6px; padding: 0 10px; font-size: 12px; line-height: 1.5; color: var(--alert-text); }
+.command-upload-error { margin: 0 0 6px; padding: 0 10px; }
+
+/* 附件芯片：文件名截断，字数与删除键固定在右侧 */
+.command-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.command-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 5px 3px 8px;
+  border: 1px solid var(--tool-border);
+  border-radius: 999px;
+  background: var(--tool-bg);
+  color: var(--tool-text);
+  font-size: 11.5px;
+}
+.command-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 15em; }
+.command-chip small { flex: none; opacity: .72; font-size: 10.5px; }
+.command-chip button { display: inline-flex; flex: none; padding: 2px; border-radius: 999px; color: inherit; opacity: .6; }
+.command-chip button:hover { opacity: 1; background: rgb(255 255 255 / 70%); }
+
+/* 方案卡出现前的克制引导语：不搭卡片，只一句话 */
+.command-proposal-hint {
+  margin-top: 11px;
+  padding-top: 11px;
+  border-top: 1px dashed var(--border);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--muted-foreground);
+}
+
+/* 拟定方案卡：低饱和徽章 + 一行题目 + 三个元信息 + 主按钮 */
+.command-proposal {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--secondary);
+}
+.command-proposal[data-ready='true'] { border-color: var(--pass-border); background: var(--pass-bg); }
+.command-proposal header { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.command-proposal-title { font-size: 11px; font-weight: 600; letter-spacing: .03em; color: var(--muted-foreground); }
+.command-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--agent-border);
+  background: var(--agent-bg);
+  color: var(--agent-text);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+.command-badge[data-tone='pass'] { border-color: var(--pass-border); background: var(--background); color: var(--pass-text); }
+.command-proposal-topic { margin-top: 7px; font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.command-proposal-angle { margin-top: 4px; font-size: 12.5px; line-height: 1.6; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.command-proposal-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
+.command-proposal-meta div { display: flex; align-items: baseline; gap: 4px; }
+.command-proposal-meta dt { font-size: 10.5px; color: var(--muted-foreground); }
+.command-proposal-meta dd { font-size: 11.5px; }
+.command-launch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 34px;
+  margin-top: 11px;
+  border-radius: 8px;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: opacity 120ms ease;
+}
+.command-launch:hover { opacity: .88; }
+.command-launch:disabled { opacity: .32; }
+
 @media (max-width: 680px) {
   .command-island { width: calc(100% - 16px); }
-  .command-toggle span { display: none; }
-  .command-fields { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .command-fields label:first-child { grid-column: span 2; }
+  .command-submit-pill span { display: none; }
+  .command-submit-pill { padding: 0 9px; }
+  .command-panel-inside { max-height: 46dvh; }
+  main:has(.command-panel[data-open='true']) .output-workspace { padding-bottom: 300px; }
+  .command-chip-name { max-width: 9em; }
 }
-@media (prefers-reduced-motion: reduce) { .command-island .command-panel, .command-island .command-toggle svg { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .command-island .command-panel, .command-icon, .command-submit-pill { transition: none; }
+}

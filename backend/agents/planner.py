@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from agents.base import AgentContext, full_message, status, stream_message
-from schemas import EventType, SSEEvent, ToolResult
+from schemas import SCENARIO_LABELS, EventType, SSEEvent, ToolResult
 from tools.llm_client import LLMError
 from tools.search import web_search
 
@@ -66,16 +66,38 @@ async def run_planner(ctx: AgentContext) -> AsyncIterator[SSEEvent]:
     round_no = 0
     yield status(ctx, "planner", round_no, "running", "选题策划开始拆解选题与信源")
 
+    # 选题会带来的附件是「第一手素材」，要在提示里说清它的地位：
+    # 模型默认更信自己的记忆，不说清楚就会把文档里的真实数据当参考而忽略。
+    if ctx.attachment_names:
+        yield full_message(
+            ctx,
+            "planner",
+            round_no,
+            f"已载入 {len(ctx.attachment_names)} 份参考文档（{'、'.join(ctx.attachment_names)}），"
+            "以其中的数据与结论为第一手依据，不另外编造。",
+            kind="statement",
+        )
+
     plan, events = await _plan_with_llm(ctx, round_no)
     for ev in events:
         yield ev
 
     # 信源卡片：真实联网检索。关了开关就明说，不拿任何样本充数。
+    query = _search_query(ctx)
     if not ctx.request.settings.enable_web_search:
         sources: list[ToolResult] = list(plan.sources)
         search_note = "联网搜索已在设置中关闭，信源为策划阶段声明的待核实条目。"
     else:
-        found = await web_search(f"{ctx.request.topic} 官方 政策 数据", max_results=4)
+        found = await web_search(
+            query,
+            max_results=4,
+            llm_base_url=ctx.llm.config.base_url if ctx.llm else "",
+            llm_api_key=ctx.llm.config.api_key if ctx.llm else "",
+            # 信息源与文本模型解耦：用户可以在设置里单独指定引擎、Key 与优先域名
+            search_provider=ctx.request.settings.search_provider,
+            search_api_key=ctx.request.settings.search_api_key,
+            search_domains=ctx.request.settings.search_domains,
+        )
         # 检索拿到的真实结果优先；没有就用模型自己列的（它被要求标注为待核实）
         sources = found.results or list(plan.sources)
         search_note = found.note
@@ -86,7 +108,7 @@ async def run_planner(ctx: AgentContext) -> AsyncIterator[SSEEvent]:
         round_no,
         {
             "tool": "web_search",
-            "query": f"{ctx.request.topic} 官方 政策 数据",
+            "query": query,
             "results": [s.model_dump() for s in sources],
             "note": search_note,
         },
@@ -136,12 +158,31 @@ def plan_from_dict(data: dict) -> Plan:
     )
 
 
+def _search_query(ctx: AgentContext) -> str:
+    """按场景决定检索词。
+
+    三种场景要的信源完全不同，用同一个「官方 政策 数据」的模板去搜国际时事，
+    拿回来的全是无关内容：
+    - fixed：官方政策与权威数据，用来给核心数字找口径；
+    - viral：近期热议与具体案例，用来找共鸣点；
+    - international：多方官方表态 + 国际公开报道，避免只用单一信源。
+    """
+    topic = ctx.request.topic
+    if ctx.request.scenario == "international":
+        return f"{topic} 各方官方表态 国际报道 时间线"
+    if ctx.request.scenario == "viral":
+        return f"{topic} 近期热议 真实案例"
+    return f"{topic} 官方 政策 数据"
+
+
 async def _plan_with_llm(ctx: AgentContext, round_no: int) -> tuple[Plan, list[SSEEvent]]:
     """真实模式：一次 JSON 调用拿到计划。
 
-    失败时退到**内容中性**的结构模板，而不是中断整场会话：策划挂了还能靠
-    主笔按通用结构硬写，比直接报错给用户看要好。模板里不含任何具体选题的
-    事实或数据，所有条目都标注为「待核实」。
+    失败时直接抛 :class:`LLMError`，由编排器转成 SSE ``error`` 并中断整场会话。
+
+    之前这里会降级为「内容中性的结构模板」继续推进，但实测下来那等于把一份
+    没有任何已验证事实的大纲交给主笔，最后产出一篇看着完整、实则全是待核实的稿子。
+    不做假稿是这个项目的底线，所以宁可当场中断让用户看到真实原因。
     """
     events: list[SSEEvent] = [
         full_message(ctx, "planner", round_no, "正在生成选题计划与信源清单…", kind="thinking")
@@ -150,8 +191,27 @@ async def _plan_with_llm(ctx: AgentContext, round_no: int) -> tuple[Plan, list[S
     user = (
         f"选题：{ctx.request.topic}\n发布平台：{ctx.request.platform}\n"
         f"语气调性：{ctx.request.tone}\n"
-        "请按系统提示的 JSON 结构输出选题计划。信源必须真实存在或明确标注为待核实。"
+        f"采编场景：{SCENARIO_LABELS[ctx.request.scenario]}\n"
     )
+    if ctx.request.scenario == "international":
+        user += (
+            "这是国际时事选题：大纲里必须包含事实时间线、各方立场与本方口径，"
+            "信源要覆盖多方官方表态而不是只引一方。\n"
+        )
+    elif ctx.request.scenario == "viral":
+        user += "这是面向大众的传播选题：切入角度要落在具体的人与场景上，避免宏观概念。\n"
+    else:
+        user += "这是定题深挖：切入角度要具体到可验证的细节，避免大而全的综述。\n"
+
+    if ctx.request.brief_context:
+        user += f"\n【选题会共识（必须遵守）】\n{ctx.request.brief_context}\n"
+    if ctx.attachment_text:
+        # 明确标注这是第一手素材：模型会优先相信自己据此产出的计划
+        user += (
+            "\n【参考文档正文（第一手素材，key_facts 与 sources 必须优先从中提炼）】\n"
+            f"{ctx.attachment_text}\n"
+        )
+    user += "\n请按系统提示的 JSON 结构输出选题计划。信源必须真实存在或明确标注为待核实。"
     try:
         data = await ctx.llm.complete_json(
             [
@@ -163,41 +223,11 @@ async def _plan_with_llm(ctx: AgentContext, round_no: int) -> tuple[Plan, list[S
         if not plan.outline:
             raise LLMError("模型返回的大纲为空")
     except LLMError as exc:
-        logger.warning("策划 LLM 失败：%s", exc)
-        fallback = _fallback_plan(ctx.request.topic)
-        events.append(
-            full_message(
-                ctx,
-                "planner",
-                round_no,
-                f"模型策划失败（{exc}），改用中性结构模板继续推进；结构模板不含任何已验证事实，主笔须自行核实数据。",
-                kind="warning",
-            )
-        )
-        return fallback, events
+        # 不降级、不造假稿：交给编排器中断并向前端报错
+        logger.warning("策划 LLM 失败，中断本场：%s", exc)
+        raise
 
     events.append(
         full_message(ctx, "planner", round_no, f"计划已生成：{plan.angle}", kind="statement")
     )
     return plan, events
-
-
-def _fallback_plan(topic: str) -> Plan:
-    """模型不可用时的最小可用计划：只有结构，没有任何具体事实。"""
-    return Plan(
-        angle=f"从具体场景切入，解释「{topic}」的真实进展与边界",
-        audience="对该议题有基础关注的行业与政策读者",
-        outline=["一个具体场景", "政策与现状", "关键约束", "成本与可行性", "冷静判断"],
-        key_facts=[
-            f"「{topic}」对应的权威政策文件原文与发布机构",
-            "可核实的量化指标及其统计口径",
-        ],
-        sources=[
-            ToolResult(
-                title=f"「{topic}」的主管部门公告与官方通报（待补充具体标题）",
-                snippet="请补充公告标题、发布机构与发布日期后再引用。",
-                source="待核实",
-            )
-        ],
-        risks=["避免绝对化表述", "数据必须标注来源与口径", "不得替主管部门下达结论"],
-    )
