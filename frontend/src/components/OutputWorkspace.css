@@ -35,7 +35,13 @@
 .output-markdown ol { padding-left:1.4em; list-style:decimal; }
 .output-markdown blockquote { border-left:2px solid var(--border); padding-left:1em; color:var(--muted-foreground); }
 .output-markdown pre { overflow:auto; white-space:pre-wrap; background:var(--muted); padding:1em; } .output-markdown code { background:var(--muted); }
-.output-markdown a { color:var(--tool-text); text-decoration:underline; } .output-markdown img { max-width:100%; height:auto; }
+.output-markdown a { color:var(--tool-text); text-decoration:underline; } /* 正文插图：圆角描边、居中、与正文留出呼吸；图注是紧跟其后的 <em> */
+.output-markdown img { max-width:100%; height:auto; }
+.output-markdown .output-figure { display:block; width:100%; margin:22px auto 8px; border:1px solid var(--border); border-radius:10px; background:var(--secondary); }
+.output-markdown img.output-figure + em,
+.output-markdown p:has(> .output-figure) + p > em:only-child {
+  display:block; margin:0 auto 22px; text-align:center; font-size:12px; font-style:normal; line-height:1.7; color:var(--muted-foreground);
+}
 .output-paper mark { background:var(--alert-bg); color:var(--alert-text); box-shadow:inset 0 -1px var(--alert-border); }
 .output-editor { width:100%; padding:16px; min-height:360px; resize:vertical; }
 .output-revisions { margin-top:25px; padding:15px; border-left:2px solid var(--pass-border); background:var(--pass-bg); color:var(--pass-text); font-size:13px; line-height:1.8; }

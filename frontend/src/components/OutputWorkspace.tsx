@@ -78,11 +78,11 @@ function SessionWorkspace({state, settings, approved, onApprove, onEditDraft, on
     </div> : <div className="output-pages pb-28">
       <TabsContent value="article">
         {diff && first !== latest ? <div className="output-comparison">
-          <Paper draft={first} label="初稿 · 审校标记" audit={state.audits.find(a => a.round === first.round)}/>
-          <Paper draft={latest} label="修订终稿" />
+          <Paper draft={first} label="初稿 · 审校标记" baseUrl={settings.apiBaseUrl} audit={state.audits.find(a => a.round === first.round)}/>
+          <Paper draft={latest} label="修订终稿" baseUrl={settings.apiBaseUrl} />
         </div> : <div className="output-reading">
           {imageConfigured && assets?.cover_image_url ? <AssetImage key={assets.cover_image_url} src={assetUrl(settings.apiBaseUrl, assets.cover_image_url)} alt={`${current.title} · 封面`} /> : !imageConfigured && <ImageGuide onOpen={onOpenSettings}/>}
-          <Paper key={current.round} draft={current} label={isLatest ? '最新稿件' : '历史版本 · 只读'} audit={audit ?? undefined} onEdit={editable ? onEditDraft : undefined} />
+          <Paper key={current.round} draft={current} label={isLatest ? '最新稿件' : '历史版本 · 只读'} baseUrl={settings.apiBaseUrl} audit={audit ?? undefined} onEdit={editable ? onEditDraft : undefined} />
         </div>}
       </TabsContent>
       <TabsContent value="video"><Storyboard key={`${settings.apiBaseUrl}:${current.round}`} draft={current} assets={assets} baseUrl={settings.apiBaseUrl} sessionId={state.sessionId} imageConfigured={imageConfigured} onOpenSettings={onOpenSettings} onEdit={editable ? onEditDraft : undefined} onAudio={onAudio}/></TabsContent>
@@ -92,7 +92,7 @@ function SessionWorkspace({state, settings, approved, onApprove, onEditDraft, on
 }
 
 /** 两种阅读布局共享纸面；编辑值直接写入流状态，不再另存一份正文。 */
-function Paper({draft, label, audit, onEdit}: {draft: DraftUpdatePayload; label: string; audit?: AuditReportPayload; onEdit?: WorkspaceProps['onEditDraft']}) {
+function Paper({draft, label, audit, onEdit, baseUrl}: {draft: DraftUpdatePayload; label: string; audit?: AuditReportPayload; onEdit?: WorkspaceProps['onEditDraft']; baseUrl: string}) {
   const [editing, setEditing] = useState(false);
   const quotes = audit?.issues.map(i => i.quote) ?? [];
   return <article className="output-paper">
@@ -101,7 +101,7 @@ function Paper({draft, label, audit, onEdit}: {draft: DraftUpdatePayload; label:
     </div>
     <h2><HighlightedText text={draft.title} quotes={quotes}/></h2>
     <p className="output-note">{draft.word_count} 字{editing && onEdit ? ' · 修改同步至当前稿件' : ''}</p></header>
-    {editing && onEdit ? <Textarea rows={16} className="output-editor" aria-label="编辑正文 Markdown" value={draft.article_markdown} onChange={e => onEdit(draft.round, {article_markdown: e.target.value, word_count: [...e.target.value.replace(/\s/g, '')].length})} /> : <ArticleMarkdown markdown={draft.article_markdown} quotes={quotes} />}
+    {editing && onEdit ? <Textarea rows={16} className="output-editor" aria-label="编辑正文 Markdown" value={draft.article_markdown} onChange={e => onEdit(draft.round, {article_markdown: e.target.value, word_count: [...e.target.value.replace(/\s/g, '')].length})} /> : <ArticleMarkdown markdown={draft.article_markdown} quotes={quotes} baseUrl={baseUrl} />}
     {!!draft.revision_notes.length && <aside className="output-revisions"><h3>本轮修订说明</h3><ul>{draft.revision_notes.map((note, i) => <li key={i}>{note}</li>)}</ul></aside>}
   </article>;
 }

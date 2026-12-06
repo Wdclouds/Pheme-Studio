@@ -99,11 +99,20 @@ class SessionBase:
             state=SessionState(),
         )
 
-    def _error_and_done(self, error: ErrorPayload, *, summary: str | None = None) -> list[str]:
+    def _error_and_done(
+        self,
+        error: ErrorPayload,
+        *,
+        summary: str | None = None,
+        rounds: int = 0,
+    ) -> list[str]:
         """``error`` + ``done`` 两个事件，是所有失败路径的统一出口。
 
         ``summary`` 不传就用子类给的默认描述；未配置模型这类「不是异常、只是没准备」
         的情况由调用方传更准确的说法，别让用户以为流程跑了之后崩了。
+
+        ``rounds`` 必须传**实际已完成的轮次**：中途失败时写 0 会让前端显示「跑了 0 轮」
+        却明明已经产出了初稿，用户会以为整场都没跑起来。
         """
         return [
             SSEEvent(event=EventType.ERROR, agent="system", round=0, payload=error.model_dump()).to_sse(),
@@ -114,7 +123,7 @@ class SessionBase:
                 payload=DonePayload(
                     session_id=self.session_id,
                     status="failed",
-                    rounds=0,
+                    rounds=rounds,
                     summary=summary or self._failed_summary(),
                 ).model_dump(),
             ).to_sse(),
@@ -159,7 +168,8 @@ class SessionBase:
                     message=f"模型调用失败：{exc}",
                     code="llm_call_failed",
                     hint=exc.hint or "检查 API Key、模型名与网络后重试；余额不足时换用其他兼容端点。",
-                )
+                ),
+                rounds=len(ctx.state.drafts),
             ):
                 yield chunk
         except Exception as exc:  # noqa: BLE001 - 任何未预期错误都要变成可读事件
@@ -169,7 +179,8 @@ class SessionBase:
                     message=f"创作流程中断：{type(exc).__name__}: {exc}",
                     code="orchestration_failed",
                     hint="检查模型端点与网络后重试。",
-                )
+                ),
+                rounds=len(ctx.state.drafts),
             ):
                 yield chunk
 

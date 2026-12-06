@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import Markdown from 'react-markdown';
 import type { Element, ElementContent, Root } from 'hast';
+import { assetUrl } from '@/lib/api';
 import { CLOSE, OPEN, markQuotes, splitMarkedSegments } from '@/lib/highlight';
 import { cn } from '@/lib/utils';
 
@@ -49,7 +50,11 @@ function highlightBlock(block: Element, quotes: string[]) {
   if (runs.some(s => s.marked)) decorate(block);
 }
 
-export function ArticleMarkdown({markdown, quotes = [], className}: {markdown: string; quotes?: string[]; className?: string}) {
+/**
+ * `baseUrl` 用来把正文里 `/api/assets/xxx.png` 这种相对路径拼成可访问地址。
+ * 后端插图以 `/api/assets/` 开头，不拼配置的后端地址就会裂图。
+ */
+export function ArticleMarkdown({markdown, quotes = [], className, baseUrl = ''}: {markdown: string; quotes?: string[]; className?: string; baseUrl?: string}) {
   const plugins = useMemo(() => quotes.length ? [() => (root: Root) => {
     function walk(parent: Root | Element) {
       for (const el of parent.children) {
@@ -60,5 +65,15 @@ export function ArticleMarkdown({markdown, quotes = [], className}: {markdown: s
     }
     walk(root);
   }] : [], [quotes]);
-  return <div className={cn('output-markdown', className)}><Markdown rehypePlugins={plugins}>{markdown}</Markdown></div>;
+  const components = useMemo(() => ({
+    // 插图：圆角边框 + 居中 + 斜体图注（紧跟在图片后的 em 会被 FigCaption 样式接管）
+    img: ({src, alt}: {src?: string; alt?: string}) => (
+      <img className="output-figure" src={assetUrl(baseUrl, src ?? '')} alt={alt ?? ''} loading="lazy" />
+    ),
+  }), [baseUrl]);
+  return (
+    <div className={cn('output-markdown', className)}>
+      <Markdown rehypePlugins={plugins} components={components}>{markdown}</Markdown>
+    </div>
+  );
 }

@@ -191,6 +191,14 @@ export function useStudioStream(settings: StudioSettings) {
         }
         case "draft_update": {
           const p = payload as unknown as DraftUpdatePayload;
+          // 就地更新同轮终稿（成品阶段插入正文插图走这条）：
+          // 替换那一稿、保留 assets、不追加新卡片，否则会出现两个 round 相同的「假轮次」。
+          if (p.in_place) {
+            return {
+              ...prev,
+              drafts: prev.drafts.map((d) => (d.round === p.round ? { ...d, ...p } : d)),
+            };
+          }
           // 只追加：第 1 稿必须留着给右栏做对比
           return {
             ...prev,

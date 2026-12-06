@@ -179,7 +179,7 @@ async def run_ideate(request: IdeateRequest, env: Settings) -> IdeateResponse:
     data = await client.complete_json(
         [{"role": "system", "content": _IDEATE_SYSTEM}, {"role": "user", "content": user_block}],
         temperature=0.6,
-        max_tokens=1200,
+        max_tokens=4096,
     )
 
     reply = _as_text(data.get("reply")) or "我还没想清楚，你能再说说这篇想解决什么吗？"

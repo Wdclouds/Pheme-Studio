@@ -69,19 +69,23 @@ quote 必须逐字来自原文，前端要用它做原文高亮，有出入就�
 _SCORE_RE = re.compile(r"-?\d+(?:\.\d+)?")
 
 
-def safe_score(value: object, default: int) -> int:
-    """把模型返回的分数安全收敛成 0–100 的整数。
+def safe_score(value: object, default: int | None = None) -> int | None:
+    """把模型返回的分数安全收敛成 0–100 的整数，解析不出来就是 ``None``。
 
     模型经常不老实：返回 ``"85分"``、``"得分：85 / 100"``、``85.5``、
     ``null``、甚至 ``"良好"``。直接 ``int()`` 会抛 ``ValueError``/``TypeError``
-    让整场审校挂掉，所以这里先取第一个数字，取不到就用 ``default``。
+    让整场审校挂掉，所以这里先取第一个数字。
+
+    解析不出来时返回 ``default``（默认 ``None``）。**调用方不要传规则分当默认值**：
+    那会让「模型审校失败」在报告里和「模型给了同样的分」长得一模一样，
+    双轨打分退化成单轨，而且看起来像通过了。
 
     Args:
         value: 模型给的原始值（任意类型）。
-        default: 完全解析不出数字时用的分数，通常是规则分。
+        default: 解析不出数字时的返回值；``None`` 表示「模型没有给出有效分数」。
 
     Returns:
-        裁剪到 ``[0, 100]`` 的整数。
+        裁剪到 ``[0, 100]`` 的整数，或 ``None``。
     """
     if isinstance(value, bool):
         # bool 是 int 的子类，但 True/False 当分数没有意义
@@ -223,28 +227,52 @@ async def _review(
 
     data, llm_note = await _llm_review(ctx, draft, plan, round_no)
     llm_issues = _issues_from_llm(data) if data else []
-    # 模型给不出分数就用规则分兜底，绝不让 int() 抛异常中断审校
-    llm_score = safe_score(data.get("score") if data else None, rule.score)
+    # **不**回落到规则分：模型没给出有效分数就是 None，前端显示「—」。
+    # 拿规则分顶上会让「模型审校失败」和「模型给了同样的分」在报告里无法区分。
+    llm_score = safe_score(data.get("score") if data else None)
 
     issues = _merge_issues(list(rule.issues), llm_issues)
     has_high = any(i.severity == "high" for i in issues)
-    # 规则分与模型分取低者：合规底线不由模型的主观宽容决定。
-    score = min(rule.score, llm_score)
-    if has_high:
-        score = min(score, 59)
-    passed = not has_high and score >= 75
     can_revise = round_no < max_rounds
+
+    if llm_score is None:
+        # 模型审校未完成：只展示规则扫描结果，且**不放行**。
+        # 零假数据的底线是「没审完就是没审完」，不能拿规则分伪装成双轨通过。
+        model_reviewed = False
+        # 规则分仍要记录，但综合分不能冒充「双轨结论」，压到 59 以下
+        score = min(rule.score, 59)
+        if has_high:
+            score = min(score, 59)
+        passed = False
+    else:
+        model_reviewed = True
+        # 规则分与模型分取低者：合规底线不由模型的主观宽容决定。
+        score = min(rule.score, llm_score)
+        if has_high:
+            score = min(score, 59)
+        passed = not has_high and score >= 75
 
     if data:
         summary = str(data.get("summary", "")).strip()
     else:
         summary = ""
-    if not summary:
+    if not model_reviewed:
+        summary = (
+            f"模型审校未完成（{llm_note or '未返回有效分数'}），仅展示规则词库扫描结果"
+            f"（规则分 {rule.score}，命中 {len(rule.hits)} 条）。本轮不判定通过。"
+        )
+    elif not summary:
         summary = f"规则分 {rule.score}、模型分 {llm_score}，共 {len(issues)} 条问题。"
+
     if has_high and can_revise:
         summary += " 存在 high 级问题，打回主笔重写。"
     elif has_high and not can_revise:
         summary += " 已达最大返工轮次，转人工总编定夺。"
+    elif not model_reviewed and can_revise:
+        summary += " 将在下一轮重试模型审校。"
+
+    # 记录到 source_check，前端与日志都能看出「这轮是不是真的双轨」
+    review_state = "dual" if model_reviewed else "rule_only"
 
     report = AuditReportPayload(
         round=round_no,
@@ -259,6 +287,7 @@ async def _review(
             "llm_issues": len(llm_issues),
             "merged_issues": len(issues),
             "llm_note": llm_note,
+            "review_state": review_state,
         },
     )
     hits = [
@@ -313,7 +342,9 @@ async def _llm_review(
         data = await ctx.llm.complete_json(
             [{"role": "system", "content": _reviewer_system(ctx)}, {"role": "user", "content": user}],
             temperature=0.1,
-            max_tokens=3000,
+            # 审校要逐条输出问题（每条带 quote/reason/suggestion），思考型模型
+            # 先烧推理额度：6144 实测截断、12288 通过但仍贴边，统一拉到 16384
+            max_tokens=16384,
         )
         return data, ""
     except LLMError as exc:

@@ -19,12 +19,24 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
-from openai import APIError, APITimeoutError, AsyncOpenAI, AuthenticationError, RateLimitError
+from openai import (
+    APIError,
+    APITimeoutError,
+    AsyncOpenAI,
+    AuthenticationError,
+    BadRequestError,
+    RateLimitError,
+)
 
 from config import Settings, get_settings
 from schemas import LLMSettings
 
 logger = logging.getLogger("pheme.llm")
+
+# 思考型模型（deepseek-flash 这类默认带推理的）会先把额度花在 reasoning_content 上，
+# 上限偏小会让正文被截断甚至 content 为空。两个默认值都按「够用且不浪费」给足。
+DEFAULT_MAX_TOKENS = 4096
+DEFAULT_JSON_MAX_TOKENS = 16384
 
 
 class LLMError(RuntimeError):
@@ -37,6 +49,39 @@ class LLMError(RuntimeError):
 
 class LLMNotConfigured(LLMError):
     """既没有前端 BYOK 配置、``.env`` 里也没有可用的 Key。"""
+
+
+@dataclass(frozen=True)
+class Completion:
+    """一次非流式补全的原始结果。
+
+    ``finish_reason == "length"`` 表示被 ``max_tokens`` 截断；
+    ``reasoning_chars`` 是思考型模型推理过程的长短，用来判断额度花在哪了。
+    """
+
+    content: str
+    finish_reason: str
+    reasoning_chars: int = 0
+
+
+def _as_llm_error(exc: Exception) -> LLMError:
+    """把 openai 的异常翻译成带中文提示的 :class:`LLMError`。
+
+    只带异常类型与状态信息，不拼接请求内容——SDK 的异常对象里挂着含
+    Authorization 头的请求。
+    """
+    if isinstance(exc, AuthenticationError):
+        return LLMError(
+            "模型端点拒绝了这个 API Key（401）。",
+            hint="请检查 Key 是否属于该 base_url 对应的服务商。",
+        )
+    if isinstance(exc, RateLimitError):
+        return LLMError("模型服务限流或额度不足（429）。", hint="稍后重试，或换一个模型。")
+    if isinstance(exc, APITimeoutError):
+        return LLMError("模型调用超时。", hint="网络不稳定，可调大 PHEME_LLM_TIMEOUT。")
+    if isinstance(exc, APIError):
+        return LLMError(f"模型调用失败：{exc}")
+    return LLMError(f"模型调用失败：{type(exc).__name__}")
 
 
 @dataclass(frozen=True)
@@ -97,36 +142,60 @@ class LLMClient:
 
     # -- 基础能力 ---------------------------------------------------------
 
+    async def _request(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        max_tokens: int,
+        response_format: dict[str, str] | None = None,
+    ) -> Completion:
+        """发一次补全请求，原样返回内容与结束原因。
+
+        这里**不翻译异常**：``complete_json`` 需要识别 ``BadRequestError``
+        来降级 ``response_format``，翻译成 LLMError 就丢掉这个信息了。
+        """
+        kwargs: dict[str, Any] = {
+            "model": self.config.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if response_format is not None:
+            kwargs["response_format"] = response_format
+        response = await self._client.chat.completions.create(**kwargs)
+        if not response.choices:
+            return Completion("", "")
+        choice = response.choices[0]
+        content = (choice.message.content or "").strip()
+        # 思考型模型把推理过程放在这个字段；截断时它通常很长，是排查的关键线索
+        reasoning = getattr(choice.message, "reasoning_content", None) or ""
+        return Completion(content, choice.finish_reason or "", len(reasoning))
+
     async def complete(
         self,
         messages: list[dict[str, str]],
         *,
         temperature: float = 0.7,
-        max_tokens: int = 2400,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
     ) -> str:
         """一次性取回完整回复。"""
         try:
-            response = await self._client.chat.completions.create(
-                model=self.config.model,
-                messages=messages,  # type: ignore[arg-type]
-                temperature=temperature,
-                max_tokens=max_tokens,
-            )
-        except AuthenticationError as exc:
-            raise LLMError(
-                "模型端点拒绝了这个 API Key（401）。",
-                hint="请检查 Key 是否属于该 base_url 对应的服务商。",
-            ) from exc
-        except RateLimitError as exc:
-            raise LLMError("模型服务限流或额度不足（429）。", hint="稍后重试，或换一个模型。") from exc
-        except APITimeoutError as exc:
-            raise LLMError("模型调用超时。", hint="网络不稳定，可调大 PHEME_LLM_TIMEOUT。") from exc
-        except APIError as exc:
-            raise LLMError(f"模型调用失败：{exc}") from exc
+            result = await self._request(messages, temperature=temperature, max_tokens=max_tokens)
+        except Exception as exc:  # noqa: BLE001 - 统一翻译成带 hint 的 LLMError
+            raise _as_llm_error(exc) from exc
 
-        if not response.choices:
+        if not result.content:
             raise LLMError("模型返回了空结果。")
-        return (response.choices[0].message.content or "").strip()
+        if result.finish_reason == "length":
+            # 不抛错（调用方也许能接受截断），但必须留痕，否则表现为「莫名少了一半」
+            logger.warning(
+                "模型输出被截断：max_tokens=%d finish_reason=length len=%d reasoning=%d",
+                max_tokens,
+                len(result.content),
+                result.reasoning_chars,
+            )
+        return result.content
 
     async def stream(
         self,
@@ -167,11 +236,87 @@ class LLMClient:
         messages: list[dict[str, str]],
         *,
         temperature: float = 0.2,
-        max_tokens: int = 2000,
+        max_tokens: int = DEFAULT_JSON_MAX_TOKENS,
     ) -> dict[str, Any]:
-        """要求模型返回 JSON，并剥离 ```json 围栏后解析。"""
-        raw = await self.complete(messages, temperature=temperature, max_tokens=max_tokens)
-        return parse_json_block(raw)
+        """要求模型返回 JSON，解析失败或被截断时自动重试一次。
+
+        三处针对思考型模型的加固：
+
+        - 默认 ``max_tokens=16384``：deepseek-flash 这类模型会先把额度花在推理上，
+          2000/8192 实测都会导致 JSON 只剩半截（定向重写这类长输出尤甚）。
+        - 默认带 ``response_format={"type": "json_object"}``；个别第三方端点不认
+          这个参数会回 400，此时自动去掉它重发，而不是让整轮直接失败。
+        - 解析失败（含空内容、``finish_reason=length``）重试 1 次，并把
+          ``finish_reason`` 与 ``len(raw)`` 记进日志——不带 Key，便于排查。
+        """
+        use_json_format = True
+        last_error: LLMError | None = None
+
+        for attempt in (1, 2):
+            result, use_json_format = await self._request_json_mode(
+                messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                use_format=use_json_format,
+            )
+
+            if result.content and result.finish_reason != "length":
+                try:
+                    return parse_json_block(result.content)
+                except LLMError as exc:
+                    last_error = exc
+
+            logger.warning(
+                "第 %d 次 JSON 输出不可用：finish_reason=%s len=%d reasoning=%d",
+                attempt,
+                result.finish_reason or "(none)",
+                len(result.content),
+                result.reasoning_chars,
+            )
+            if result.finish_reason == "length":
+                last_error = LLMError(
+                    "模型的输出被截断了（finish_reason=length），JSON 不完整。",
+                    hint=(
+                        f"本次上限 max_tokens={max_tokens}。思考型模型会先消耗推理额度，"
+                        "可换非思考模型，或在本服务商允许范围内继续调大上限。"
+                    ),
+                )
+
+        if last_error is None:
+            last_error = LLMError("模型没有返回可解析的 JSON。", hint="已在本次请求内重试一次。")
+        raise last_error
+
+    async def _request_json_mode(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        max_tokens: int,
+        use_format: bool,
+    ) -> tuple[Completion, bool]:
+        """带 ``response_format`` 请求；端点不认它就摘掉重发一次。
+
+        Returns:
+            (补全结果, 这一次是否真的用了 ``response_format``)。
+            调用方把第二个值传回下一次尝试，避免每次都撞同一个 400。
+        """
+        while True:
+            try:
+                result = await self._request(
+                    messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    response_format={"type": "json_object"} if use_format else None,
+                )
+                return result, use_format
+            except BadRequestError as exc:
+                if use_format:
+                    logger.info("端点不支持 response_format（%s），去掉后重试", type(exc).__name__)
+                    use_format = False
+                    continue
+                raise _as_llm_error(exc) from exc
+            except Exception as exc:  # noqa: BLE001 - 统一翻译成带 hint 的 LLMError
+                raise _as_llm_error(exc) from exc
 
 
 _JSON_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)

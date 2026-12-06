@@ -237,7 +237,9 @@ async def _write_with_llm(
         data = await ctx.llm.complete_json(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             temperature=temperature,
-            max_tokens=4500,
+            # 定向重写要一次吐出「思考 + 1500 字正文 + 5 分镜 + 逐条修订说明」，
+            # 8192 在 deepseek-flash 上实测会被推理额度吃光（finish_reason=length）
+            max_tokens=16384,
         )
         draft = _draft_from_dict(data, round_no)
         if not draft.article_markdown:
@@ -306,6 +308,8 @@ async def run_writer(
             "word_count": draft.word_count,
             "is_revision": is_revision,
             "revision_notes": draft.revision_notes,
+            # 新一稿：前端追加到 drafts，并清掉上一稿的成品素材
+            "in_place": False,
         },
     )
     ctx.state.drafts.append(draft)

@@ -117,6 +117,8 @@ export interface DraftUpdatePayload {
   word_count: number;
   is_revision: boolean;
   revision_notes: string[];
+  /** true = 就地更新同轮终稿（如成品阶段插入正文插图），不追加新轮次、不清空 assets。 */
+  in_place?: boolean;
 }
 
 export interface AuditIssue {

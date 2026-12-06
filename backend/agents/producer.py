@@ -29,7 +29,7 @@ from agents.base import AgentContext, full_message, status, stream_message
 from agents.writer import Draft
 from schemas import AssetReadyPayload, EventType, SSEEvent, StoryboardImage
 from tools.assets import prune_assets
-from tools.image_gen import ImageResult, generate_image
+from tools.image_gen import ImageAttempt, ImageResult, generate_image
 from tools.tts import VOICES, format_duration, resolve_voice, silenced_speech, synthesize_speech
 
 logger = logging.getLogger("pheme.producer")
@@ -42,8 +42,16 @@ _VA = """你是融媒体机构的视听制作负责人。你要为一条已经�
   "bgm_mood": "配乐情绪与乐器建议，一句话，必须贴合选题题材",
   "subtitle_safe_area": "字幕安全区，说明底部/顶部留白比例与原因",
   "recommended_voice": "从给定音色 id 中选一个",
-  "cover_prompt": "给文生图模型的封面画面描述，120 字以内，写清主体、场景、光线、构图与风格"
+  "cover_prompt": "给文生图模型的封面画面描述，120 字以内，写清主体、场景、光线、构图与风格",
+  "inline_illustrations": [
+    {
+      "after_heading": "插在哪一节之后。必须从正文里某条 Markdown 标题（# / ## / ###）里挑 2-6 个字原文照抄，便于精确匹配",
+      "caption": "图注，12-30 字，说明这张图在讲什么，不要重复标题",
+      "prompt": "给文生图模型的画面描述，80 字以内。只画场景、物件、氛围；严禁要求画文字、数字、表格、图表、Logo 或可识别的真实人物面孔"
+    }
+  ]
 }
+「inline_illustrations」给 1-2 张，选最适合用画面表达的小节；正文里已经有数据表格或纯论述的小节不要放图。
 音色只能从这些 id 里选：__VOICES__
 只输出 JSON。"""
 
@@ -123,6 +131,18 @@ def _platform_defaults(platform: str, tone: str, topic: str) -> dict:
             f"新闻深度报道封面，主题：{topic}。"
             "主体清晰、强对比、大量留白，深色背景配暖色强调，编辑设计感，不出现具体人物面孔。"
         ),
+        # 兜底也给一张「有总比没有好」的正文插图；after_heading 留空表示
+        # 按位置百分比插入（见 _insert_inline_illustrations）
+        "inline_illustrations": [
+            {
+                "after_heading": "",
+                "caption": f"{topic[:16]}的现场画面",
+                "prompt": (
+                    f"新闻纪实摄影，主题：{topic}。"
+                    "自然光、浅景深、构图干净，不出现可识别的真实人物面孔，无文字。"
+                ),
+            }
+        ],
     }
 
 
@@ -150,7 +170,8 @@ async def _plan_audiovisual(ctx: AgentContext, draft: Draft) -> tuple[dict, str]
                 {"role": "user", "content": user},
             ],
             temperature=0.4,
-            max_tokens=900,
+            # 思考型模型先花推理额度，900 会让 JSON 被截断
+            max_tokens=4096,
         )
     except Exception as exc:  # noqa: BLE001 - 策划失败不能让整场制作挂掉
         logger.warning("视听策划 LLM 失败：%s", exc)
@@ -166,9 +187,37 @@ async def _plan_audiovisual(ctx: AgentContext, draft: Draft) -> tuple[dict, str]
             "subtitle_safe_area": str(data.get("subtitle_safe_area") or fallback["subtitle_safe_area"]),
             "recommended_voice": voice,
             "cover_prompt": str(data.get("cover_prompt") or fallback["cover_prompt"]),
+            "inline_illustrations": _parse_inline_illustrations(data.get("inline_illustrations")),
         },
         "",
     )
+
+
+def _parse_inline_illustrations(raw: object) -> list[dict[str, str]]:
+    """把模型给的 ``inline_illustrations`` 收成干净的两三项。
+
+    模型可能回字符串、缺字段、或者给 5 张；这里统一滤成最多 2 张、
+    三个字段都非空才算数。标题与提示词都没有的条目直接丢掉。
+    """
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        prompt = str(item.get("prompt") or "").strip()
+        if not prompt:
+            continue
+        cleaned.append(
+            {
+                "after_heading": str(item.get("after_heading") or "").strip(),
+                "caption": str(item.get("caption") or "").strip(),
+                "prompt": prompt,
+            }
+        )
+        if len(cleaned) >= 2:
+            break
+    return cleaned
 
 
 # ---------------------------------------------------------------------------
@@ -194,22 +243,71 @@ async def run_producer(ctx: AgentContext, draft: Draft) -> AsyncIterator[SSEEven
     if plan_note:
         yield full_message(ctx, "producer", round_no, plan_note, kind="warning")
 
-    # --- 封面 ---
+    # --- 封面 + 正文插图（并发生成）---
     image_cfg = _image_config(ctx)
     image_configured = image_cfg is not None
+    inline_plans: list[dict[str, str]] = plan.get("inline_illustrations") or []
     cover: ImageResult | None = None
     cover_note = ""
+    inline_attempts: list[tuple[dict[str, str], ImageAttempt]] = []
+
     if image_configured:
         assert image_cfg is not None
-        cover = await generate_image(
-            plan["cover_prompt"], assets_dir, f"{slug}-cover", **image_cfg
+        # 封面与正文插图互不依赖，一起发出去：串行会让一场制作多等好几秒
+        tasks = [
+            generate_image(plan["cover_prompt"], assets_dir, f"{slug}-cover", **image_cfg),
+            *[
+                generate_image(
+                    _inline_prompt(item["prompt"]),
+                    assets_dir,
+                    f"{slug}-inline{i + 1:02d}",
+                    **image_cfg,
+                )
+                for i, item in enumerate(inline_plans)
+            ],
+        ]
+        outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+
+        first = outcomes[0]
+        cover_attempt = first if isinstance(first, ImageAttempt) else ImageAttempt(
+            None, f"生图异常：{type(first).__name__}"
         )
-        if cover is None:
-            cover_note = "封面生图请求失败（端点或额度问题），本轮未产出封面图。"
-        else:
-            cover_note = cover.note
+        cover = cover_attempt.result
+        cover_note = cover.note if cover else f"封面生图失败：{cover_attempt.error}"
+
+        for item, outcome in zip(inline_plans, outcomes[1:]):
+            attempt = outcome if isinstance(outcome, ImageAttempt) else ImageAttempt(
+                None, f"生图异常：{type(outcome).__name__}"
+            )
+            inline_attempts.append((item, attempt))
     else:
         cover_note = "未配置生图 API，请前往「设置」配置生图接口后即可生成视觉配图。"
+
+    # 成功产出的正文插图，按 after_heading 插入正文段落
+    inserted = [item for item, attempt in inline_attempts if attempt.result is not None]
+    if inserted:
+        new_markdown = _insert_inline_illustrations(draft.article_markdown, inline_attempts)
+        if new_markdown != draft.article_markdown:
+            draft.article_markdown = new_markdown
+            # 就地更新当前轮终稿：不新增轮次，也不清掉刚生成的 assets
+            yield ctx.event(
+                EventType.DRAFT_UPDATE,
+                "writer",
+                round_no,
+                {
+                    "round": round_no,
+                    "title": draft.title,
+                    "article_markdown": draft.article_markdown,
+                    "video_script": [s.model_dump() for s in draft.video_script],
+                    "word_count": draft.word_count,
+                    "is_revision": False,
+                    "revision_notes": draft.revision_notes,
+                    # 就地更新而不是新一稿：前端据此替换同轮终稿、保留刚生成的 assets，
+                    # 不追加出 round 相同的「假轮次」
+                    "in_place": True,
+                },
+            )
+            await ctx.pace(0.2)
 
     # --- 分镜图 ---
     storyboard: list[StoryboardImage] = []
@@ -239,7 +337,7 @@ async def run_producer(ctx: AgentContext, draft: Draft) -> AsyncIterator[SSEEven
             return_exceptions=True,
         )
         for scene, result in zip(draft.video_script, results):
-            img = result if isinstance(result, ImageResult) else None
+            img = result.result if isinstance(result, ImageAttempt) else None
             storyboard.append(
                 StoryboardImage(
                     scene=scene.scene,
@@ -259,7 +357,32 @@ async def run_producer(ctx: AgentContext, draft: Draft) -> AsyncIterator[SSEEven
             for s in draft.video_script
         ]
 
-    generated_images = (1 if cover else 0) + sum(1 for s in storyboard if s.image_url)
+    inline_ok = [item for item, attempt in inline_attempts if attempt.result is not None]
+    generated_images = (1 if cover else 0) + sum(1 for s in storyboard if s.image_url) + len(inline_ok)
+
+    # 失败原因逐条汇总进 note：不同图可能因不同原因失败，笼统一句话会掩盖真相
+    failures = [
+        f"封面：{cover_note}" if cover is None and image_configured else "",
+        *[
+            f"正文插图 {i + 1}：{attempt.error}"
+            for i, (_, attempt) in enumerate(inline_attempts)
+            if attempt.result is None
+        ],
+        *[
+            f"分镜 {s.scene}：未生成"
+            for s in storyboard
+            if not s.image_url and ctx.request.settings.image_scope == "all_scenes" and image_configured
+        ],
+    ]
+    failure_lines = [f for f in failures if f]
+
+    if not image_configured:
+        image_note = cover_note
+    else:
+        image_note = f"本轮生成 {generated_images} 张图。"
+        if failure_lines:
+            image_note += "失败项 —— " + "；".join(failure_lines)
+
     yield ctx.event(
         EventType.TOOL_CALL,
         "producer",
@@ -274,12 +397,22 @@ async def run_producer(ctx: AgentContext, draft: Draft) -> AsyncIterator[SSEEven
                     else []
                 ),
                 *[
+                    {
+                        "title": f"正文插图 {i + 1}",
+                        "url": attempt.result.url,
+                        "snippet": item.get("caption") or attempt.result.note,
+                        "source": "producer",
+                    }
+                    for i, (item, attempt) in enumerate(inline_attempts)
+                    if attempt.result is not None
+                ],
+                *[
                     {"title": f"分镜 {s.scene}", "url": s.image_url, "snippet": s.prompt[:60], "source": "producer"}
                     for s in storyboard
                     if s.image_url
                 ],
             ],
-            "note": cover_note if not image_configured else f"本轮生成 {generated_images} 张图。{cover_note}",
+            "note": image_note,
         },
     )
     await ctx.pace(0.25)
@@ -319,7 +452,12 @@ async def run_producer(ctx: AgentContext, draft: Draft) -> AsyncIterator[SSEEven
     if real_duration:
         meta["estimated_duration"] = f"{format_duration(real_duration)}（音频实测）"
 
-    provider_notes = [cover_note, speech.note]
+    provider_notes = [
+        cover_note,
+        *[f"正文插图 {i + 1}：{attempt.error}" for i, (_, attempt) in enumerate(inline_attempts) if attempt.result is None],
+        *[f"正文插图 {i + 1}：{item.get('caption') or '已嵌入正文'}" for i, (item, attempt) in enumerate(inline_attempts) if attempt.result is not None],
+        speech.note,
+    ]
 
     payload = AssetReadyPayload(
         cover_image_url=cover.url if cover else "",
@@ -363,9 +501,140 @@ def _image_config(ctx: AgentContext) -> dict | None:
             "api_base_url": s.image_api_url,
             "api_key": s.image_api_key,
             "model": s.image_api_model,
-            "size": "1024x1536",  # 竖版，贴近公众号封面与手机首屏
+            # 不指定 size：交给 generate_image 按端点自适应。Seedream 认 2K 档位，
+            # 写死像素值会把自适应逻辑整个旁路掉，只能拿到压缩后的小图。
         }
     return None
+
+
+def _inline_prompt(prompt: str) -> str:
+    """正文插图的提示词：在模型描述之外补上「不要画文字/图表」的硬约束。
+
+    模型有时会自己写出「标注某某数据」这类要求，真画出来就是错数字的假图——
+    比没有图更糟。所以这里统一加一道护栏。
+    """
+    return (
+        f"新闻稿正文配图：{prompt}。"
+        "写实摄影或简洁插画风格，自然光，构图干净，画面简洁、留白充足。"
+        "不出现任何文字、数字、表格、图表或 Logo，不出现可识别的真实人物面孔。"
+    )
+
+
+def _insert_inline_illustrations(
+    markdown: str,
+    items: list[tuple[dict[str, str], ImageAttempt]],
+) -> str:
+    """把成功生成的正文插图插到对应小节里。
+
+    匹配策略（依次尝试）：
+
+    1. ``after_heading`` 是某条 Markdown 标题的子串 → 进入该小节：
+       - 小节里有 ``> 【图…】`` 这类主笔写的**文字占位块** → 替换掉它；
+       - 否则插在该小节**第一段正文之后**（段落结束的空行处），而不是紧贴标题。
+         紧贴标题会让图挡在节标题与正文之间，读者先看到图再看标题，排版是断的。
+    2. 标题都没匹配上 → 退到全文约 40% 处最近的段落边界，总比把图丢掉好。
+
+    只在真正拿到图片结果时才会被调用，所以不必处理失败分支。
+    """
+    ok_items = [(item, att) for item, att in items if att.result is not None]
+    if not ok_items:
+        return markdown
+
+    lines = markdown.split("\n")
+    heading_rows = [i for i, line in enumerate(lines) if line.lstrip().startswith("#")]
+
+    # (插入位置行号, 是否替换该行, 内容)。倒序应用，避免前面的改动顶偏后面的行号。
+    edits: list[tuple[int, bool, str]] = []
+    used_rows: set[int] = set()
+
+    for item, attempt in ok_items:
+        assert attempt.result is not None
+        block = _illustration_block(attempt.result.url, item.get("caption", ""))
+        keyword = item.get("after_heading", "").strip()
+
+        located = _locate_section(lines, heading_rows, keyword, used_rows)
+        if located is None:
+            edits.append((_fallback_row(lines), False, block))
+            continue
+
+        heading_row, insert_at, placeholder_row = located
+        used_rows.add(heading_row)
+        if placeholder_row is not None:
+            edits.append((placeholder_row, True, block))
+        else:
+            edits.append((insert_at, False, block))
+
+    for row, replace, block in sorted(edits, key=lambda e: e[0], reverse=True):
+        if replace:
+            lines[row] = block
+        else:
+            # 在该行**之前**插入；block 自带前后空行，视觉上就是段落之后另起一块
+            lines[row:row] = block.split("\n")
+
+    return "\n".join(lines)
+
+
+def _locate_section(
+    lines: list[str],
+    heading_rows: list[int],
+    keyword: str,
+    used: set[int],
+) -> tuple[int, int, int | None] | None:
+    """定位插图落点。
+
+    Returns:
+        ``(标题行号, 插入位置行号, 占位块行号或 None)``。
+        插入位置是「在这行之前插入」——取该小节第一段正文结束后的空行。
+        ``keyword`` 为空或没匹配上时返回 ``None``。
+    """
+    if not keyword:
+        return None
+
+    for idx, row in enumerate(heading_rows):
+        if row in used or keyword not in lines[row]:
+            continue
+        end = heading_rows[idx + 1] if idx + 1 < len(heading_rows) else len(lines)
+
+        # 先找主笔写的文字占位块，命中就把整行替换掉
+        for probe in range(row + 1, end):
+            if lines[probe].lstrip().startswith("> 【图"):
+                return row, probe, probe
+
+        return row, _after_first_paragraph(lines, row, end), None
+
+    return None
+
+
+def _after_first_paragraph(lines: list[str], start: int, end: int) -> int:
+    """返回小节第一段正文结束后的插入点（该行之前插入）。
+
+    从标题下一行开始跳过空行找到正文首行，再往下找到第一个空行——
+    那就是段落结束处。整节只有一行正文到底时，插在下一个标题之前。
+    """
+    body_start = next((i for i in range(start + 1, end) if lines[i].strip()), None)
+    if body_start is None:
+        # 小节只有标题、没有正文，只能紧跟标题
+        return start + 1
+    for i in range(body_start + 1, end):
+        if not lines[i].strip():
+            return i
+    return end
+
+
+def _fallback_row(lines: list[str]) -> int:
+    """标题都没匹配上时的兜底位置：全文约 40% 处最近的段落边界。"""
+    target = max(1, int(len(lines) * 0.4))
+    for offset in range(len(lines)):
+        for candidate in (target + offset, target - offset):
+            if 0 < candidate < len(lines) and not lines[candidate].strip():
+                return candidate
+    return min(target, max(0, len(lines) - 1))
+
+
+def _illustration_block(url: str, caption: str) -> str:
+    """统一成 ``![图注](url)`` + 斜体图注的两行块，前后各留一个空行。"""
+    alt = caption or "配图"
+    return f"\n![{alt}]({url})\n*{alt}*\n"
 
 
 def _scene_prompt(visual: str, narration: str) -> str:
